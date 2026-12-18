@@ -28,6 +28,8 @@
         ><a href="#series" class="nav-link" data-filter="series">TV Shows</a
         ><a href="#movie" class="nav-link" data-filter="movie">Movies</a
         ><a href="#music" class="nav-link" data-filter="music">Music</a
+        ><a href="#video" class="nav-link" data-filter="video">Videos</a
+        ><a href="#hub" class="nav-link" data-filter="hub">Collections</a
         ><a href="#favorites" class="nav-link" data-filter="favorites"
           >My List</a
         ><a href="/youtube" class="nav-link">YouTube</a
@@ -78,7 +80,9 @@
     <nav class="category-tabs" aria-label="Browse categories">
       <a href="#series" class="nav-link" data-filter="series">TV Shows</a
       ><a href="#movie" class="nav-link" data-filter="movie">Movies</a
-      ><a href="#music" class="nav-link" data-filter="music">Music</a>
+      ><a href="#music" class="nav-link" data-filter="music">Music</a
+      ><a href="#video" class="nav-link" data-filter="video">Videos</a
+      ><a href="#hub" class="nav-link" data-filter="hub">Collections</a>
     </nav>
     <section class="hero" id="hero" aria-label="Featured in your library">
       <div class="hero-background" id="hero-bg"></div>
@@ -148,6 +152,18 @@
           </select></label
         >
       </div>
+      <div class="discovery-filters" id="discovery-filters" aria-label="Library filters">
+        <label>Library<select id="library-filter"><option value="">All libraries</option></select></label>
+        <label>Channel<select id="channel-filter"><option value="">All channels</option></select></label>
+        <div class="tag-filter-control">
+          <label for="tag-filter-input">Tags</label>
+          <div class="tag-filter-entry"><input id="tag-filter-input" list="tag-filter-options" autocomplete="off" placeholder="Find a tag" /><datalist id="tag-filter-options"></datalist><button id="tag-filter-add" type="button" class="btn-info">Add</button></div>
+        </div>
+        <label>Match tags<select id="tag-match"><option value="any">Any</option><option value="all">All</option></select></label>
+        <div id="active-tag-filters" class="active-tag-filters" aria-live="polite"></div>
+        <button id="clear-discovery-filters" class="filter-reset" type="button">Clear filters</button>
+      </div>
+      <nav id="channel-shortcuts" class="channel-shortcuts hidden" aria-label="Curated channels"></nav>
       <section
         class="content-row hidden"
         id="search-results"
@@ -175,6 +191,14 @@
       <section class="content-row hidden" id="music-section">
         <h2 class="row-title">Find your rhythm</h2>
         <div class="card-slider" id="music-grid"></div>
+      </section>
+      <section class="content-row hidden" id="videos-section">
+        <h2 class="row-title">More to explore</h2>
+        <div class="card-slider" id="videos-grid"></div>
+      </section>
+      <section class="content-row hidden" id="collections-section">
+        <h2 class="row-title">Curated collections</h2>
+        <div class="card-slider" id="collections-grid"></div>
       </section>
       <section class="content-row hidden" id="history-section">
         <h2 class="row-title">Watch it again</h2>
@@ -341,6 +365,14 @@
         <p class="form-description">
           Choose a file. We’ll get it ready for your next watch.
         </p>
+        <div class="manager-tabs" role="tablist" aria-label="Media manager">
+          <button type="button" class="active" data-manager-tab="upload" aria-selected="true">Add media</button>
+          <button type="button" data-manager-tab="libraries" aria-selected="false">Libraries</button>
+          <button type="button" data-manager-tab="inventory" aria-selected="false">Inventory</button>
+          <button type="button" data-manager-tab="tags" aria-selected="false">Tags</button>
+          <button type="button" data-manager-tab="channels" aria-selected="false">Channels</button>
+        </div>
+        <section class="manager-panel" id="manager-panel-upload">
         <form id="admin-upload-form" class="admin-form">
           <div>
             <label for="upload-category">Category</label
@@ -382,6 +414,66 @@
             Upload media
           </button>
         </form>
+        </section>
+        <section class="manager-panel hidden" id="manager-panel-libraries" aria-labelledby="library-manager-title">
+          <h3 id="library-manager-title">Media libraries</h3>
+          <p class="muted">Add directories already mounted on this server. Scanning indexes files in place.</p>
+          <form id="library-form" class="admin-form manager-form">
+            <div><label for="library-name">Library name</label><input class="form-input" id="library-name" maxlength="100" required placeholder="Movies on NAS" /></div>
+            <div><label for="library-path">Mounted path on server</label><input class="form-input" id="library-path" required placeholder="/media/movies" /><small>Use the path as it appears inside the SANFLIX container or host process.</small></div>
+            <div><label for="library-type">Content type</label><select id="library-type"><option value="mixed">Mixed media</option><option value="movies">Movies</option><option value="series">TV shows</option><option value="videos">General videos</option><option value="music">Music</option><option value="hub">Hub collection</option></select></div>
+            <label class="manager-check"><input type="checkbox" id="library-writable" /> Allow explicit file and metadata changes</label>
+            <label class="manager-check"><input type="checkbox" id="library-symlinks" /> Allow following symlinks outside this library</label>
+            <button class="btn-play" type="submit">Add library</button>
+            <div class="form-status" id="library-status" role="status"></div>
+          </form>
+          <div id="library-list" class="manager-list"></div>
+        </section>
+        <section class="manager-panel hidden" id="manager-panel-inventory" aria-labelledby="inventory-title">
+          <h3 id="inventory-title">Media inventory</h3>
+          <div class="inventory-tools"><input class="form-input" id="inventory-search" type="search" placeholder="Search titles and filenames" /><select id="bulk-tag-select"><option value="">Choose tag to apply</option></select><button type="button" class="btn-info" id="bulk-tag-apply">Tag selected</button></div>
+          <div id="inventory-list" class="manager-list"></div>
+          <form id="media-edit-form" class="admin-form manager-form hidden">
+            <h3 id="media-edit-heading">Edit media details</h3><input type="hidden" id="media-edit-id" />
+            <div><label for="media-display-title">Display title</label><input class="form-input" id="media-display-title" maxlength="200" required /></div>
+            <div><label for="media-original-title">Original title</label><input class="form-input" id="media-original-title" /></div>
+            <div><label for="media-description">Description</label><textarea class="form-input" id="media-description" rows="3"></textarea></div>
+            <div class="metadata-field-grid"><div><label for="media-year">Release year</label><input class="form-input" id="media-year" inputmode="numeric" /></div><div><label for="media-genre">Genre</label><input class="form-input" id="media-genre" placeholder="Drama, Sci-Fi" /></div><div><label for="media-director">Director</label><input class="form-input" id="media-director" /></div><div><label for="media-cast">Cast</label><input class="form-input" id="media-cast" placeholder="Names separated by commas" /></div><div><label for="media-rating">Content rating</label><input class="form-input" id="media-rating" /></div><div><label for="media-language">Language</label><input class="form-input" id="media-language" /></div></div>
+            <div><label for="media-artwork">Artwork reference</label><input class="form-input" id="media-artwork" /></div>
+            <div><label for="media-custom">Custom metadata (JSON)</label><textarea class="form-input" id="media-custom" rows="3">{}</textarea></div>
+            <div class="inventory-tools"><input class="form-input" id="media-rename" placeholder="New filename (keep extension)" /><button type="button" class="btn-info" id="media-rename-btn">Rename file</button></div>
+            <div class="inventory-tools"><input class="form-input" id="media-dir-rename" placeholder="Rename containing directory" /><button type="button" class="btn-info" id="media-dir-rename-btn">Rename directory</button></div>
+            <div id="metadata-preview" class="metadata-preview" aria-live="polite"></div>
+            <div class="manager-actions"><button type="submit" class="btn-play">Save details</button><button type="button" class="btn-info" id="metadata-preview-btn">Preview changes</button><select id="metadata-import-source" aria-label="Metadata source"><option value="resolved">Import resolved</option><option value="sidecar">Import JSON or NFO</option><option value="embedded">Import embedded tags</option></select><button type="button" class="btn-info" id="metadata-import-btn">Import metadata</button><button type="button" class="btn-info" id="metadata-export-json-btn">Export JSON sidecar</button><button type="button" class="btn-info" id="metadata-export-nfo-btn">Export NFO</button><button type="button" class="btn-info" id="metadata-embed-btn">Write embedded tags</button></div>
+            <div id="media-edit-status" class="form-status" role="status"></div>
+          </form>
+        </section>
+        <section class="manager-panel hidden" id="manager-panel-tags" aria-labelledby="tag-manager-title">
+          <h3 id="tag-manager-title">Tag library</h3>
+          <form id="tag-form" class="admin-form manager-form">
+            <div><label for="tag-name">Tag name</label><input class="form-input" id="tag-name" maxlength="80" required /></div>
+            <div><label for="tag-category">Category</label><select id="tag-category"></select></div>
+            <div><label for="tag-new-category">Add a category</label><div class="inventory-tools"><input class="form-input" id="tag-new-category" maxlength="40" placeholder="e.g. Era" /><button class="btn-info" type="button" id="tag-add-category">Add category</button></div></div>
+            <div><label for="tag-color">Color</label><input id="tag-color" type="color" value="#8b7cff" /></div>
+            <div><label for="tag-description">Description</label><input class="form-input" id="tag-description" maxlength="500" /></div>
+            <button class="btn-play" type="submit">Create tag</button><div class="form-status" id="tag-status" role="status"></div>
+          </form>
+          <div id="tag-list" class="manager-list"></div>
+        </section>
+        <section class="manager-panel hidden" id="manager-panel-channels" aria-labelledby="channel-manager-title">
+          <h3 id="channel-manager-title">Curated channels</h3>
+          <form id="channel-form" class="admin-form manager-form">
+            <input type="hidden" id="channel-id" />
+            <div><label for="channel-name">Channel name</label><input class="form-input" id="channel-name" maxlength="100" required /></div>
+            <div><label for="channel-description">Description</label><textarea class="form-input" id="channel-description" rows="2"></textarea></div>
+            <div><label for="channel-artwork">Artwork reference</label><input class="form-input" id="channel-artwork" /></div>
+            <label class="manager-check"><input type="checkbox" id="channel-visible" checked /> Visible to viewers</label>
+            <div><label for="channel-items">Media in channel (select multiple; order is preserved)</label><select id="channel-items" multiple size="8"></select></div>
+            <div><span class="manager-field-label">Channel order</span><div id="channel-order-list" class="channel-order-list"></div></div>
+            <div class="manager-actions"><button class="btn-play" type="submit">Save channel</button><button class="btn-info" type="button" id="channel-new">New channel</button></div><div class="form-status" id="channel-status" role="status"></div>
+          </form>
+          <div id="channel-list" class="manager-list"></div>
+        </section>
       </div>
     </div>
     <div

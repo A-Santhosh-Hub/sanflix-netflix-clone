@@ -83,11 +83,14 @@ def get_metadata(filepath):
         return None
 
 
-def detect_category(filepath):
-    """Detect content category from folder structure."""
+def detect_category(filepath, media_root=None, content_type="mixed"):
+    """Detect content category from a configured library type or folder structure."""
+    explicit = {"movies": "movie", "series": "series", "music": "music", "hub": "hub", "videos": "video"}
+    if content_type in explicit:
+        return explicit[content_type]
     if Path(filepath).suffix.lower() in AUDIO_EXTENSIONS:
         return 'music'
-    rel_path = os.path.relpath(filepath, MEDIA_DIR).replace("\\", "/")
+    rel_path = os.path.relpath(filepath, media_root or MEDIA_DIR).replace("\\", "/")
     parts = rel_path.split("/")
 
     if len(parts) > 0:
@@ -101,22 +104,23 @@ def detect_category(filepath):
     return "movie"
 
 
-def detect_series_info(filepath):
+def detect_series_info(filepath, media_root=None, series_root=False):
     """
     Detect show name, season, and episode from folder structure.
     Expected: media/series/ShowName/Season1/Ep1.mp4
     """
-    rel_path = os.path.relpath(filepath, MEDIA_DIR).replace("\\", "/")
+    rel_path = os.path.relpath(filepath, media_root or MEDIA_DIR).replace("\\", "/")
     parts = rel_path.split("/")
 
     info = {"show": None, "season": 1, "episode": None}
 
-    if len(parts) >= 3:
-        # parts[0] = "series", parts[1] = ShowName, ...
-        info["show"] = parts[1].replace("_", " ").replace("-", " ")
+    show_index = 0 if series_root else 1
+    if len(parts) > show_index + 1:
+        info["show"] = parts[show_index].replace("_", " ").replace("-", " ")
 
     # Exclude the show folder so numbers in show names are not seasons.
-    for part in parts[2:] if len(parts) >= 3 else parts[-1:]:
+    tail_index = show_index + 1 if info["show"] else len(parts) - 1
+    for part in parts[tail_index:]:
         season_match = re.search(r'(?i)(?:^|[\s._-])s(?:eason)?[\s._-]*(\d+)', part)
         if season_match:
             info["season"] = int(season_match.group(1))
@@ -141,6 +145,155 @@ def detect_series_info(filepath):
         prefix = re.split(r'(?i)(?:^|[\s._-])(?:s(?:eason)?[\s._-]*\d+|e(?:p(?:isode)?)?[\s._-]*\d+)', filename, maxsplit=1)[0]
         info['show'] = clean_title(prefix) if prefix.strip(' ._-') else 'Unsorted Series'
     return info
+
+
+def _frame_rate(stream):
+    value = stream.get("avg_frame_rate") or stream.get("r_frame_rate")
+    try:
+        numerator, denominator = str(value).split("/", 1)
+        denominator = float(denominator)
+        return round(float(numerator) / denominator, 3) if denominator else None
+    except (TypeError, ValueError, ZeroDivisionError):
+        try:
+            return round(float(value), 3)
+        except (TypeError, ValueError):
+            return None
+
+
+def _stream_tracks(metadata, codec_type):
+    tracks = []
+    for stream in metadata.get("streams", []):
+        if stream.get("codec_type") != codec_type:
+            continue
+        if codec_type == "video" and stream.get("disposition", {}).get("attached_pic"):
+            continue
+        tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
+        track = {
+            "index": stream.get("index"), "codec": stream.get("codec_name"),
+            "language": tags.get("language"), "title": tags.get("title"),
+            "default": bool((stream.get("disposition") or {}).get("default")),
+        }
+        if codec_type == "audio":
+            track.update(channels=stream.get("channels"), channel_layout=stream.get("channel_layout"),
+                         sample_rate=stream.get("sample_rate"))
+        tracks.append({key: value for key, value in track.items() if value is not None})
+    return tracks
+
+
+def scan_file(filepath, media_root, content_type="mixed", *, series_root=False, include_artwork=True):
+    """Extract one catalog record while preserving the source file byte-for-byte."""
+    metadata = get_metadata(filepath)
+    streams = metadata.get("streams", []) if metadata else []
+    if not metadata or not any(stream.get("codec_type") in {"video", "audio"} for stream in streams):
+        return None
+    ext = Path(filepath).suffix.lower()
+    audio_only = ext in AUDIO_EXTENSIONS
+    fmt = metadata.get("format", {})
+    duration = None
+    try:
+        duration = float(fmt.get("duration")) if fmt.get("duration") else None
+    except (ValueError, TypeError):
+        pass
+    try:
+        bitrate = int(fmt.get("bit_rate")) if fmt.get("bit_rate") else None
+    except (ValueError, TypeError):
+        bitrate = None
+    video_stream = next((stream for stream in streams if stream.get("codec_type") == "video"
+                         and not stream.get("disposition", {}).get("attached_pic")), {})
+    resolution = "Audio" if audio_only else "Unknown"
+    if not audio_only and video_stream.get("width") and video_stream.get("height"):
+        resolution = f"{video_stream['width']}x{video_stream['height']}"
+    codec = video_stream.get("codec_name", "Unknown")
+    if audio_only:
+        codec = next((stream.get("codec_name", "Unknown") for stream in streams
+                      if stream.get("codec_type") == "audio"), "Unknown")
+    relative = os.path.relpath(filepath, media_root).replace("\\", "/")
+    filename = os.path.basename(filepath)
+    category = detect_category(filepath, media_root, content_type)
+    file_size = os.path.getsize(filepath)
+    thumbnail = None if audio_only else generate_thumbnail(filepath, duration_seconds=duration)
+    format_tags = fmt.get("tags") if isinstance(fmt.get("tags"), dict) else {}
+    technical = {
+        "container": fmt.get("format_name"), "video_codec": video_stream.get("codec_name"),
+        "resolution": resolution, "frame_rate": _frame_rate(video_stream) if video_stream else None,
+        "duration_seconds": duration, "bitrate": bitrate, "audio_tracks": _stream_tracks(metadata, "audio"),
+        "subtitle_tracks": _stream_tracks(metadata, "subtitle"), "format_tags": format_tags,
+    }
+    entry = {
+        "id": generate_id(relative), "title": clean_title(filename), "filename": filename,
+        "duration": format_duration(duration) if duration else "Unknown", "duration_seconds": duration or 0,
+        "resolution": resolution, "bitrate": format_bitrate(bitrate), "codec": codec,
+        "size": format_size(file_size), "size_bytes": file_size, "thumbnail": thumbnail,
+        "category": category, "media_type": "audio" if audio_only else "video",
+        "technical": technical, "embedded_metadata": {
+            key: value for key, value in {
+                "title": format_tags.get("title"), "original_title": format_tags.get("original_title"),
+                "description": format_tags.get("comment") or format_tags.get("description"),
+                "year": format_tags.get("date") or format_tags.get("year"),
+                "genre": format_tags.get("genre"), "language": format_tags.get("language"),
+            }.items() if value not in (None, "")
+        },
+        "mtime_ns": os.stat(filepath).st_mtime_ns,
+    }
+    if category == "series":
+        series_info = detect_series_info(filepath, media_root, series_root=series_root)
+        entry.update(show=series_info["show"], season=series_info["season"], episode=series_info["episode"])
+        if series_info["show"]:
+            entry["title"] = f"Episode {series_info['episode']}" if series_info["episode"] else clean_title(filename)
+    if include_artwork and not audio_only:
+        entry.update(artwork_for(entry))
+    return entry
+
+
+def scan_library_files(root, content_type="mixed", allow_symlinks=False, *, include_artwork=False, progress=None):
+    """Walk one configured root, returning items and errors without changing media."""
+    root = os.path.realpath(root)
+    if not os.path.isdir(root):
+        raise FileNotFoundError("The configured library path is unavailable.")
+    discovered, entries, errors, seen_directories = 0, [], [], set()
+    def walk_error(error):
+        errors.append(f"{os.path.basename(error.filename or root)}: {error.strerror or error}")
+    for directory, dirs, files in os.walk(root, topdown=True, followlinks=bool(allow_symlinks), onerror=walk_error):
+        real_directory = os.path.realpath(directory)
+        if not allow_symlinks:
+            try:
+                if os.path.commonpath([root, real_directory]) != root:
+                    dirs[:] = []
+                    continue
+            except ValueError:
+                dirs[:] = []
+                continue
+        elif real_directory in seen_directories:
+            dirs[:] = []
+            continue
+        seen_directories.add(real_directory)
+        dirs[:] = sorted(name for name in dirs if not name.startswith(".") and
+                         (allow_symlinks or not os.path.islink(os.path.join(directory, name))))
+        for filename in sorted(files):
+            if filename.startswith(".") or Path(filename).suffix.lower() not in MEDIA_EXTENSIONS:
+                continue
+            filepath = os.path.join(directory, filename)
+            if os.path.islink(filepath) and not allow_symlinks:
+                continue
+            relative = os.path.relpath(filepath, root).replace("\\", "/")
+            discovered += 1
+            if progress and (discovered == 1 or discovered % 10 == 0):
+                progress(discovered, len(entries), relative)
+            try:
+                category = content_type
+                entry = scan_file(filepath, root, category, series_root=content_type == "series",
+                                  include_artwork=include_artwork)
+                if entry is None:
+                    errors.append(f"{relative}: FFprobe could not read this media file.")
+                    continue
+                entry["relative_path"] = relative
+                entries.append(entry)
+                if progress and discovered % 10 == 0:
+                    progress(discovered, len(entries), relative)
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+                errors.append(f"{relative}: {error}")
+    return {"entries": entries, "errors": errors, "discovered": discovered,
+            "complete": not errors}
 
 
 def clean_title(filename):
@@ -271,7 +424,30 @@ def _scan_media():
                 "size_bytes": file_size,
                 "thumbnail": thumbnail,
                 "category": category,
-                "media_type": 'audio' if audio_only else 'video'
+                "media_type": 'audio' if audio_only else 'video',
+                "technical": {
+                    "container": metadata.get("format", {}).get("format_name"),
+                    "video_codec": next((stream.get("codec_name") for stream in metadata.get("streams", [])
+                                          if stream.get("codec_type") == "video" and not stream.get('disposition', {}).get('attached_pic')), None),
+                    "resolution": resolution,
+                    "frame_rate": next((_frame_rate(stream) for stream in metadata.get("streams", [])
+                                         if stream.get("codec_type") == "video" and not stream.get('disposition', {}).get('attached_pic')), None),
+                    "duration_seconds": duration,
+                    "bitrate": bitrate,
+                    "audio_tracks": _stream_tracks(metadata, "audio"),
+                    "subtitle_tracks": _stream_tracks(metadata, "subtitle"),
+                    "format_tags": metadata.get("format", {}).get("tags", {}),
+                },
+                "embedded_metadata": {
+                    key: value for key, value in {
+                        "title": metadata.get("format", {}).get("tags", {}).get("title"),
+                        "original_title": metadata.get("format", {}).get("tags", {}).get("original_title"),
+                        "description": metadata.get("format", {}).get("tags", {}).get("comment") or metadata.get("format", {}).get("tags", {}).get("description"),
+                        "year": metadata.get("format", {}).get("tags", {}).get("date") or metadata.get("format", {}).get("tags", {}).get("year"),
+                        "genre": metadata.get("format", {}).get("tags", {}).get("genre"),
+                        "language": metadata.get("format", {}).get("tags", {}).get("language"),
+                    }.items() if value not in (None, "")
+                }
             }
 
             # Series-specific info

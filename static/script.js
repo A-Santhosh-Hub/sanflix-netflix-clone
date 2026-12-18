@@ -17,10 +17,16 @@
     titles = [],
     favorites = [],
     progress = {},
-    history = [];
+    history = [],
+    tags = [],
+    channels = [];
   let filter = "all",
     query = "",
     sort = "default",
+    selectedLibrary = "",
+    selectedChannel = "",
+    selectedTags = [],
+    tagMatch = "any",
     featured = [],
     heroIndex = 0;
   let failed = false,
@@ -32,6 +38,8 @@
     movie: "Movies",
     series: "TV Shows",
     music: "Music",
+    video: "Videos",
+    hub: "Collections",
     favorites: "My List",
   };
   const icon = (name) =>
@@ -193,8 +201,80 @@
       : "Explore your library";
     $("empty-action").onclick = failed ? load : () => navigate("all");
   }
+  function facetActive() {
+    return Boolean(selectedLibrary || selectedChannel || selectedTags.length);
+  }
+  function searchableText(item) {
+    const metadata = item.metadata || {};
+    const custom = metadata.custom && typeof metadata.custom === "object"
+      ? JSON.stringify(metadata.custom)
+      : metadata.custom || "";
+    const genre = Array.isArray(metadata.genre) ? metadata.genre.join(" ") : metadata.genre;
+    return [
+      displayTitle(item), item.filename, item.file, item.description,
+      item.show, item.original_title, item.embedded_metadata?.description,
+      metadata.description, metadata.original_title, genre,
+      item.tags?.map((tag) => tag.name).join(" "), custom,
+    ].filter(Boolean).join(" ").toLocaleLowerCase();
+  }
+  function episodeMatchesFilters(item) {
+    if (selectedLibrary && item.library_id !== selectedLibrary) return false;
+    if (selectedChannel && !(item.channels || []).some((channel) => channel.id === selectedChannel)) return false;
+    if (selectedTags.length) {
+      const itemTags = new Set((item.tags || []).map((tag) => tag.id));
+      const matching = selectedTags.filter((tagId) => itemTags.has(tagId)).length;
+      if (tagMatch === "all" ? matching !== selectedTags.length : matching === 0) return false;
+    }
+    if (query && !searchableText(item).includes(query.toLocaleLowerCase())) return false;
+    return true;
+  }
+  function matchesDiscovery(item) {
+    return episodes(item).some(episodeMatchesFilters);
+  }
+  function renderActiveTagFilters() {
+    const container = $("active-tag-filters");
+    if (!container) return;
+    container.replaceChildren();
+    selectedTags.forEach((tagId) => {
+      const tag = tags.find((candidate) => candidate.id === tagId);
+      if (!tag) return;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "active-filter-chip";
+      chip.style.setProperty("--tag-color", tag.color || "#8b7cff");
+      chip.setAttribute("aria-label", `Remove ${tag.name} tag filter`);
+      chip.textContent = `${tag.name} ×`;
+      chip.addEventListener("click", () => {
+        selectedTags = selectedTags.filter((id) => id !== tagId);
+        renderActiveTagFilters();
+        render();
+      });
+      container.appendChild(chip);
+    });
+  }
+  function populateDiscoveryFilters() {
+    const librarySelect = $("library-filter");
+    const channelSelect = $("channel-filter");
+    const tagOptions = $("tag-filter-options");
+    if (!librarySelect || !channelSelect || !tagOptions) return;
+    const libraries = new Map();
+    media.forEach((item) => libraries.set(item.library_id || "managed", item.library_name || "Managed media"));
+    librarySelect.innerHTML = '<option value="">All libraries</option>' +
+      [...libraries].map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join("");
+    channelSelect.innerHTML = '<option value="">All channels</option>' +
+      channels.filter((channel) => channel.visible).map((channel) => `<option value="${esc(channel.id)}">${esc(channel.name)}</option>`).join("");
+    const shortcuts = $("channel-shortcuts");
+    const visibleChannels = channels.filter((channel) => channel.visible);
+    shortcuts.classList.toggle("hidden", !visibleChannels.length);
+    shortcuts.innerHTML = visibleChannels.map((channel) => `<button type="button" class="channel-shortcut${selectedChannel === channel.id ? " active" : ""}" data-channel-shortcut="${esc(channel.id)}">${esc(channel.name)}</button>`).join("");
+    tagOptions.innerHTML = tags.map((tag) => `<option value="${esc(tag.name)}"></option>`).join("");
+    librarySelect.value = selectedLibrary;
+    channelSelect.value = selectedChannel;
+    $("tag-match").value = tagMatch;
+    renderActiveTagFilters();
+  }
   function render() {
-    const searching = query.length > 0,
+    const searching = query.length > 0 || facetActive(),
       home = filter === "all" && !searching;
     document.body.classList.toggle(
       "browse-mode",
@@ -206,7 +286,7 @@
       home || failed || !titles.length,
     );
     $("browse-title").textContent = searching
-      ? `Results for “${query}”`
+      ? (query ? `Results for “${query}”` : "Filtered library")
       : names[filter];
     $("browse-eyebrow").textContent = searching
       ? "FIND SOMETHING GREAT"
@@ -231,6 +311,8 @@
       ["movies", "movie"],
       ["series", "series"],
       ["music", "music"],
+      ["videos", "video"],
+      ["collections", "hub"],
     ])
       row(
         name,
@@ -252,15 +334,7 @@
           ? titles
           : titles.filter((m) => m.category === filter);
     if (searching) {
-      visible = titles.filter((item) =>
-        episodes(item).some((ep) =>
-          [displayTitle(item), ep.title, ep.show, ep.filename].some((value) =>
-            String(value || "")
-              .toLowerCase()
-              .includes(query.toLowerCase()),
-          ),
-        ),
-      );
+      visible = visible.filter(matchesDiscovery);
       $("search-grid").innerHTML = "";
       sorted(visible).forEach((item) =>
         $("search-grid").appendChild(createCard(item)),
@@ -288,7 +362,7 @@
             ? "Make room for your favorites"
             : "More good things to come",
         searching
-          ? "Try a different title, show name or filename."
+          ? "Try another title, filename, description, genre, tag or channel."
           : filter === "favorites"
             ? "Tap + on any title to save it here for later."
             : "There are no titles in this category yet.",
@@ -473,6 +547,13 @@
       const data = await requestJSON("/api/media");
       if (!Array.isArray(data)) throw new Error("Invalid library");
       media = data;
+      [tags, channels] = await Promise.all([
+        requestJSON("/api/tags").catch(() => []),
+        requestJSON("/api/channels").catch(() => []),
+      ]);
+      if (!Array.isArray(tags)) tags = [];
+      if (!Array.isArray(channels)) channels = [];
+      populateDiscoveryFilters();
       titles = groupTitles(media);
       readState();
       featured = [...titles]
@@ -562,6 +643,58 @@
     });
     $("sort-select").addEventListener("change", () => {
       sort = $("sort-select").value;
+      render();
+    });
+    $("library-filter").addEventListener("change", () => {
+      selectedLibrary = $("library-filter").value;
+      render();
+    });
+    $("channel-filter").addEventListener("change", () => {
+      selectedChannel = $("channel-filter").value;
+      populateDiscoveryFilters();
+      render();
+    });
+    $("channel-shortcuts").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-channel-shortcut]");
+      if (!button) return;
+      selectedChannel = selectedChannel === button.dataset.channelShortcut ? "" : button.dataset.channelShortcut;
+      $("channel-filter").value = selectedChannel;
+      populateDiscoveryFilters();
+      render();
+    });
+    $("tag-match").addEventListener("change", () => {
+      tagMatch = $("tag-match").value;
+      render();
+    });
+    const addTagFilter = () => {
+      const value = $("tag-filter-input").value.trim().toLocaleLowerCase();
+      const tag = tags.find((candidate) => candidate.name.toLocaleLowerCase() === value);
+      if (!tag) {
+        $("tag-filter-input").setCustomValidity("Choose an existing tag from the suggestions.");
+        $("tag-filter-input").reportValidity();
+        return;
+      }
+      $("tag-filter-input").setCustomValidity("");
+      $("tag-filter-input").value = "";
+      if (!selectedTags.includes(tag.id)) selectedTags.push(tag.id);
+      renderActiveTagFilters();
+      render();
+    };
+    $("tag-filter-add").addEventListener("click", addTagFilter);
+    $("tag-filter-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addTagFilter();
+      }
+    });
+    $("clear-discovery-filters").addEventListener("click", () => {
+      selectedLibrary = "";
+      selectedChannel = "";
+      selectedTags = [];
+      tagMatch = "any";
+      populateDiscoveryFilters();
+      $("tag-filter-input").value = "";
+      renderActiveTagFilters();
       render();
     });
     $("hero-prev").addEventListener("click", () => {

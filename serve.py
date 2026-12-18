@@ -35,6 +35,7 @@ def main(argv):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     sanflix.announce()
     sanflix.cleanup_old_hls()
+    sanflix.start_library_monitor()
     print('Serving with Waitress. Press Ctrl+C to stop.')
     serve(sanflix.app, host=sanflix.listen_host(), port=sanflix.listen_port(),
           **server_options(sanflix.app.config['MAX_CONTENT_LENGTH']))

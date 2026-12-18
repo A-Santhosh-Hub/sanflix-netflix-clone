@@ -152,6 +152,12 @@ python scan_media.py
 ```
 *(Or use the **Manage Library** button in the SANFLIX web UI to upload files directly from your browser).*
 
+## External media libraries
+
+SANFLIX can index mounted directories without copying or modifying their media. Open **Manage library → Libraries**, add the path as SANFLIX sees it, choose a content type, and scan. Libraries are read-only by default. Docker bind mount examples, scan settings, metadata portability, and database migration details are in [Media management](docs/MEDIA-MANAGEMENT.md).
+
+The repository includes a Dockerfile and `docker-compose.yml`. The example mounts `/mnt/media/movies`, `/mnt/media/tv`, and `/mnt/media/collections` inside the container as read-only libraries.
+
 ---
 
 ## 🌍 Sharing with Friends (Cloudflare Tunnel / LAN)

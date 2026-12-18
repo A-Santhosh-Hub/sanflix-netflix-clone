@@ -31,6 +31,10 @@ from werkzeug.utils import secure_filename
 import hls_manager
 import hubroom
 import localgram
+import catalog_store
+import media_file_service
+import media_library_service
+import metadata_service
 import security_config
 import youtube_stream
 import youtube_catalog
@@ -92,6 +96,8 @@ _scan_lock = threading.Lock()
 _scan_requested = False
 _scan_running = False
 _scan_error = None
+_library_scan_threads = {}
+_library_scan_lock = threading.Lock()
 
 def csrf_token():
     if 'csrf_token' not in session:
@@ -324,23 +330,39 @@ def logout():
 
 def load_library():
     with _library_lock:
+        raw = None
         try:
             stat = os.stat(DATABASE_FILE)
             stamp = (stat.st_mtime_ns, stat.st_size)
             if _library_cache['data'] is not None and stamp == _library_cache['mtime']:
-                return _library_cache['data']
-            data = read_json(DATABASE_FILE)
-            if not isinstance(data, list) or any(not isinstance(x, dict) for x in data):
-                raise ValueError('Catalog must be a list of media objects')
-            _library_cache.update(data=data, mtime=stamp,
-                                  etag=hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
+                raw = _library_cache['data']
+            else:
+                raw = read_json(DATABASE_FILE)
+                if not isinstance(raw, list) or any(not isinstance(x, dict) for x in raw):
+                    raise ValueError('Catalog must be a list of media objects')
+                _library_cache.update(data=raw, mtime=stamp)
         except FileNotFoundError:
-            return _library_cache['data'] or []
+            raw = _library_cache['data'] or []
         except (OSError, ValueError):
             app.logger.exception('Could not read catalog; retaining the last good version')
             if _library_cache['data'] is None:
                 abort(503, description='The catalog is unavailable. Run the media scanner.')
-        return _library_cache['data']
+            raw = _library_cache['data']
+        try:
+            catalog_path = media_library_service.initialize(BASE_DIR, MEDIA_DIR)
+            items = list(raw or []) + catalog_store.external_items(catalog_path)
+            items = catalog_store.apply_overlays(catalog_path, items)
+            libraries = {row['id']: row for row in catalog_store.list_libraries(catalog_path)}
+            for item in items:
+                library = libraries.get(item.get('library_id'), libraries.get('managed', {}))
+                item['library_name'] = library.get('name', 'Managed media')
+                item['library_writable'] = bool(library.get('writable'))
+                item['library_read_only'] = not item['library_writable']
+            _library_cache['etag'] = hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            return items
+        except (OSError, ValueError, RuntimeError):
+            app.logger.exception('Catalog management store is unavailable; serving the legacy catalog')
+            return list(raw or [])
 
 def find_item(item_id):
     item = next((x for x in load_library() if x.get('id') == item_id), None)
@@ -352,14 +374,13 @@ def media_path(relative_path):
     if not isinstance(relative_path, str) or not relative_path:
         abort(404)
     try:
-        full = contained_path(MEDIA_DIR, os.path.join(BASE_DIR, relative_path))
-    except ValueError:
+        catalog_path = media_library_service.initialize(BASE_DIR, MEDIA_DIR)
+        full = media_file_service.resolve_item(
+            {'file': relative_path}, catalog_store.list_libraries(catalog_path), BASE_DIR, MEDIA_DIR)
+    except PermissionError:
         abort(403)
-    if Path(full).suffix.lower() not in MEDIA_EXTENSIONS or not os.path.isfile(full):
+    except (ValueError, FileNotFoundError, OSError):
         abort(404)
-    inside = Path(os.path.relpath(full, os.path.realpath(MEDIA_DIR))).parts
-    if any(part.startswith('.') for part in inside):
-        abort(404)  # Temporary uploads and other hidden folders are never served.
     return full
 
 def is_catalogued(relative_path):
@@ -605,6 +626,421 @@ def scan_status():
         abort(401)
     with _scan_lock:
         return jsonify(running=_scan_running, error=_scan_error)
+
+
+def _require_admin():
+    if not session.get('admin'):
+        abort(401)
+
+
+def _catalog_path():
+    return media_library_service.initialize(BASE_DIR, MEDIA_DIR)
+
+
+def _request_library_scan(library_id):
+    path = _catalog_path()
+    with _library_scan_lock:
+        current = _library_scan_threads.get(library_id)
+        if current and current.is_alive():
+            return False
+        def worker():
+            try:
+                media_library_service.scan_library(path, library_id, app.logger)
+            except Exception:
+                app.logger.exception('Media library scan failed for %s', library_id)
+        thread = threading.Thread(target=worker, daemon=True, name='sanflix-library-scan-' + library_id)
+        _library_scan_threads[library_id] = thread
+        thread.start()
+    return True
+
+
+@app.route('/api/admin/libraries', methods=['GET', 'POST'])
+def api_admin_libraries():
+    _require_admin()
+    path = _catalog_path()
+    if request.method == 'GET':
+        result = []
+        for library in catalog_store.list_libraries(path):
+            history = catalog_store.scan_history(path, library['id'], 1)
+            library['scan'] = history[0] if history else None
+            result.append(library)
+        return jsonify(result)
+    body = request.get_json(silent=True) or {}
+    try:
+        library = catalog_store.add_library(path, body.get('name'), body.get('path'),
+                                            body.get('content_type', 'mixed'),
+                                            body.get('writable', False), body.get('allow_symlinks', False))
+    except (ValueError, OSError) as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(library), 201
+
+
+@app.patch('/api/admin/libraries/<library_id>')
+def api_admin_library_update(library_id):
+    _require_admin()
+    body = request.get_json(silent=True) or {}
+    try:
+        library = catalog_store.update_library(_catalog_path(), library_id, body)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(library), 200) if library else (jsonify(error='Library was not found.'), 404)
+
+
+@app.delete('/api/admin/libraries/<library_id>')
+def api_admin_library_delete(library_id):
+    _require_admin()
+    try:
+        removed = catalog_store.remove_library(_catalog_path(), library_id)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(success=True), 200) if removed else (jsonify(error='Library was not found.'), 404)
+
+
+@app.post('/api/admin/libraries/<library_id>/scan')
+def api_admin_library_scan(library_id):
+    _require_admin()
+    library = catalog_store.get_library(_catalog_path(), library_id)
+    if not library:
+        return jsonify(error='Library was not found.'), 404
+    if not library['enabled']:
+        return jsonify(error='Enable this library before scanning it.'), 409
+    started = _request_library_scan(library_id)
+    return jsonify(success=True, running=True, already_running=not started), 202
+
+
+@app.get('/api/admin/libraries/<library_id>/scans')
+def api_admin_library_scans(library_id):
+    _require_admin()
+    library = catalog_store.get_library(_catalog_path(), library_id)
+    if not library:
+        return jsonify(error='Library was not found.'), 404
+    history = catalog_store.scan_history(_catalog_path(), library_id, request.args.get('limit', 20))
+    return jsonify(history=history, running=bool(history and history[0]['status'] == 'running'))
+
+
+@app.route('/api/admin/tag-categories', methods=['GET', 'POST'])
+def api_admin_tag_categories():
+    _require_admin()
+    path = _catalog_path()
+    if request.method == 'GET':
+        return jsonify(catalog_store.list_tag_categories(path))
+    body = request.get_json(silent=True) or {}
+    try:
+        category = catalog_store.save_tag_category(path, body.get('name'))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(name=category), 201
+
+
+@app.patch('/api/admin/tag-categories/<category>')
+def api_admin_tag_category_update(category):
+    _require_admin()
+    body = request.get_json(silent=True) or {}
+    try:
+        result = catalog_store.save_tag_category(_catalog_path(), body.get('name'), category)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(name=result)
+
+
+@app.route('/api/admin/tags', methods=['GET', 'POST'])
+def api_admin_tags():
+    _require_admin()
+    path = _catalog_path()
+    if request.method == 'GET':
+        return jsonify(catalog_store.list_tags(path))
+    try:
+        tag = catalog_store.save_tag(path, request.get_json(silent=True) or {})
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(tag), 201
+
+
+@app.patch('/api/admin/tags/<tag_id>')
+def api_admin_tag_update(tag_id):
+    _require_admin()
+    try:
+        tag = catalog_store.save_tag(_catalog_path(), request.get_json(silent=True) or {}, tag_id)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(tag)
+
+
+@app.delete('/api/admin/tags/<tag_id>')
+def api_admin_tag_delete(tag_id):
+    _require_admin()
+    return (jsonify(success=True), 200) if catalog_store.delete_tag(_catalog_path(), tag_id) else (jsonify(error='Tag was not found.'), 404)
+
+
+@app.post('/api/admin/tags/assign')
+def api_admin_tag_assign():
+    _require_admin()
+    body = request.get_json(silent=True) or {}
+    item_ids = body.get('item_ids') or ([body.get('item_id')] if body.get('item_id') else [])
+    known = {item['id'] for item in load_library()}
+    if any(item_id not in known for item_id in item_ids):
+        return jsonify(error='One or more media items were not found.'), 404
+    try:
+        catalog_store.assign_tags(_catalog_path(), item_ids, body.get('tag_ids', []), body.get('mode', 'replace'))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(success=True)
+
+
+@app.route('/api/channels', methods=['GET'])
+def api_channels():
+    path = _catalog_path()
+    return jsonify(catalog_store.list_channels(path, visible_only=True))
+
+
+@app.get('/api/tags')
+def api_tags():
+    return jsonify(catalog_store.list_tags(_catalog_path()))
+
+
+@app.route('/api/admin/channels', methods=['GET', 'POST'])
+def api_admin_channels():
+    _require_admin()
+    path = _catalog_path()
+    if request.method == 'GET':
+        return jsonify(catalog_store.list_channels(path))
+    try:
+        channel = catalog_store.save_channel(path, request.get_json(silent=True) or {})
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(channel), 201
+
+
+@app.patch('/api/admin/channels/<channel_id>')
+def api_admin_channel_update(channel_id):
+    _require_admin()
+    try:
+        channel = catalog_store.save_channel(_catalog_path(), request.get_json(silent=True) or {}, channel_id)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(channel)
+
+
+@app.delete('/api/admin/channels/<channel_id>')
+def api_admin_channel_delete(channel_id):
+    _require_admin()
+    return (jsonify(success=True), 200) if catalog_store.delete_channel(_catalog_path(), channel_id) else (jsonify(error='Channel was not found.'), 404)
+
+
+@app.put('/api/admin/channels/<channel_id>/items')
+def api_admin_channel_items(channel_id):
+    _require_admin()
+    body = request.get_json(silent=True) or {}
+    item_ids = body.get('item_ids') or []
+    known = {item['id'] for item in load_library()}
+    if any(item_id not in known for item_id in item_ids):
+        return jsonify(error='One or more media items were not found.'), 404
+    try:
+        updated = catalog_store.set_channel_items(_catalog_path(), channel_id, item_ids)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(success=True), 200) if updated else (jsonify(error='Channel was not found.'), 404)
+
+
+def _item_library_and_relative(item):
+    path = _catalog_path()
+    library_id = item.get('library_id') or 'managed'
+    library = catalog_store.get_library(path, library_id)
+    if not library:
+        abort(404)
+    if item.get('file', '').startswith('@'):
+        relative = item.get('relative_path') or item['file'].split('/', 1)[1]
+    else:
+        relative = os.path.relpath(media_path(item.get('file')), library['root']).replace('\\', '/')
+    return path, library, relative
+
+
+@app.patch('/api/admin/media/<media_id>')
+def api_admin_media_update(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    body = request.get_json(silent=True) or {}
+    display_title = body.get('display_title')
+    if display_title is not None:
+        display_title = str(display_title).strip()
+        if not display_title or len(display_title) > 200:
+            return jsonify(error='Display title must be between 1 and 200 characters.'), 400
+    metadata = body.get('metadata', {})
+    if not isinstance(metadata, dict):
+        return jsonify(error='Metadata must be an object.'), 400
+    if len(json.dumps(metadata, ensure_ascii=False)) > 20000:
+        return jsonify(error='Metadata is too large.'), 413
+    allowed = set(metadata_service.PORTABLE_FIELDS) - {'display_title'}
+    metadata = {str(key): value for key, value in metadata.items() if key in allowed}
+    try:
+        catalog_store.save_metadata(_catalog_path(), media_id, display_title, metadata)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(find_item(media_id))
+
+
+@app.route('/api/admin/media/<media_id>/metadata/preview', methods=['GET', 'POST'])
+def api_admin_metadata_preview(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    path = media_path(item.get('file'))
+    stored = catalog_store.get_metadata(_catalog_path(), media_id)
+    result = metadata_service.preview(item, path, stored.get('metadata'))
+    proposed = request.get_json(silent=True) or {} if request.method == 'POST' else {}
+    if isinstance(proposed, dict):
+        changes = []
+        if 'display_title' in proposed:
+            before = stored.get('display_title') or item.get('display_title') or item.get('title')
+            if before != proposed['display_title']:
+                changes.append({'field': 'display_title', 'from': before, 'to': proposed['display_title']})
+        for key, value in proposed.items():
+            if key not in metadata_service.PORTABLE_FIELDS or key == 'display_title':
+                continue
+            before = stored.get('metadata', {}).get(key)
+            if before != value:
+                changes.append({'field': key, 'from': before, 'to': value})
+        result['proposed_changes'] = changes
+    result['embedded_write_supported'] = metadata_service.embedded_write_supported(path)
+    result['portable_sidecar'] = True
+    return jsonify(result)
+
+
+@app.post('/api/admin/media/<media_id>/metadata/import')
+def api_admin_metadata_import(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    path = media_path(item.get('file'))
+    body = request.get_json(silent=True) or {}
+    try:
+        metadata = metadata_service.metadata_for_import(
+            item, path, body.get('source', 'resolved'), stored.get('metadata'))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    result = catalog_store.save_metadata(_catalog_path(), media_id, metadata=metadata)
+    return jsonify(success=True, imported=result['metadata'])
+
+
+@app.post('/api/admin/media/<media_id>/metadata/export')
+def api_admin_metadata_export(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    path, library, _ = _item_library_and_relative(item)
+    if not library['writable']:
+        return jsonify(error='This library is read-only. Metadata export is disabled.'), 403
+    metadata = dict(item.get('metadata') or {})
+    metadata.setdefault('title', item.get('display_title') or item.get('title'))
+    metadata['tags'] = [tag['name'] for tag in item.get('tags', [])]
+    body = request.get_json(silent=True) or {}
+    try:
+        written = metadata_service.export_metadata(media_path(item.get('file')), metadata,
+                                                    body.get('format', 'json'), media_id)
+    except (OSError, ValueError) as error:
+        app.logger.warning('Metadata export failed for %s: %s', media_id, error)
+        return jsonify(error='Metadata could not be written. Check the library mount permissions.'), 409
+    return jsonify(success=True, format=body.get('format', 'json'), filename=os.path.basename(written))
+
+
+@app.post('/api/admin/media/<media_id>/metadata/apply')
+def api_admin_metadata_apply(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    _, library, _ = _item_library_and_relative(item)
+    if not library['writable']:
+        return jsonify(error='This library is read-only. Metadata editing is disabled.'), 403
+    body = request.get_json(silent=True) or {}
+    if body.get('confirmed') is not True:
+        return jsonify(error='Confirm the metadata preview before writing changes.'), 400
+    metadata = body.get('metadata') if isinstance(body.get('metadata'), dict) else item.get('metadata', {})
+    media = media_path(item.get('file'))
+    try:
+        if body.get('target', 'embedded') == 'sidecar' or not metadata_service.embedded_write_supported(media):
+            written = metadata_service.export_metadata(media, metadata, 'json', media_id)
+            mode = 'sidecar'
+        else:
+            try:
+                result = metadata_service.write_embedded(media, metadata)
+                written, mode = result['path'], result['mode']
+            except (OSError, RuntimeError, ValueError) as error:
+                app.logger.warning('Embedded metadata write failed for %s; exporting sidecar: %s', media_id, error)
+                written = metadata_service.export_metadata(media, metadata, 'json', media_id)
+                mode = 'sidecar-fallback'
+    except (OSError, RuntimeError, ValueError):
+        app.logger.exception('Metadata apply failed for %s', media_id)
+        return jsonify(error='Metadata could not be written. Check the media mount and server log.'), 409
+    catalog_store.save_metadata(_catalog_path(), media_id, metadata=metadata)
+    return jsonify(success=True, mode=mode, filename=os.path.basename(written))
+
+
+def _rewrite_managed_catalog(old_id, changes):
+    data = read_json(DATABASE_FILE)
+    changed = []
+    for item in data:
+        if item.get('id') not in changes:
+            continue
+        before = item['id']
+        item.update(changes[before])
+        changed.append((before, item['id']))
+    atomic_json(DATABASE_FILE, data)
+    path = _catalog_path()
+    for before, after in changed:
+        catalog_store.replace_item_id(path, before, after)
+
+
+@app.post('/api/admin/media/<media_id>/rename')
+def api_admin_media_rename(media_id):
+    _require_admin()
+    item = find_item(media_id)
+    path, library, relative = _item_library_and_relative(item)
+    if not library['writable']:
+        return jsonify(error='This library is read-only. You can still change its display title.'), 403
+    body = request.get_json(silent=True) or {}
+    try:
+        old_relative, new_relative = media_file_service.rename_in_library(library, relative, body.get('filename'))
+        if library['managed']:
+            new_file = os.path.relpath(os.path.join(library['root'], *new_relative.split('/')), BASE_DIR).replace('\\', '/')
+            new_id = scan_media.generate_id(new_file)
+            _rewrite_managed_catalog(media_id, {media_id: {'id': new_id, 'file': new_file, 'filename': os.path.basename(new_file)}})
+            return jsonify(find_item(new_id))
+        catalog_store.rename_catalog_item(path, media_id, library['id'], old_relative, new_relative)
+        return jsonify(find_item(media_id))
+    except FileExistsError as error:
+        return jsonify(error=str(error)), 409
+    except (ValueError, FileNotFoundError, OSError) as error:
+        return jsonify(error=str(error) or 'The file could not be renamed.'), 400
+
+
+@app.post('/api/admin/libraries/<library_id>/rename-directory')
+def api_admin_library_rename_directory(library_id):
+    _require_admin()
+    path = _catalog_path()
+    library = catalog_store.get_library(path, library_id)
+    if not library:
+        return jsonify(error='Library was not found.'), 404
+    if not library['writable']:
+        return jsonify(error='This library is read-only.'), 403
+    body = request.get_json(silent=True) or {}
+    try:
+        old_relative, new_relative = media_file_service.rename_directory_in_library(library, body.get('path'), body.get('name'))
+        if library['managed']:
+            old_base = os.path.relpath(os.path.join(library['root'], *old_relative.split('/')), BASE_DIR).replace('\\', '/')
+            new_base = os.path.relpath(os.path.join(library['root'], *new_relative.split('/')), BASE_DIR).replace('\\', '/')
+            raw = read_json(DATABASE_FILE)
+            changes = {}
+            for item in raw:
+                file_path = item.get('file', '')
+                if file_path == old_base or file_path.startswith(old_base + '/'):
+                    suffix = file_path[len(old_base):]
+                    new_file = new_base + suffix
+                    new_id = scan_media.generate_id(new_file)
+                    changes[item['id']] = {'id': new_id, 'file': new_file, 'filename': os.path.basename(new_file)}
+            _rewrite_managed_catalog(None, changes)
+        else:
+            catalog_store.rename_catalog_prefix(path, library_id, old_relative, new_relative)
+        return jsonify(success=True, path=new_relative)
+    except FileExistsError as error:
+        return jsonify(error=str(error)), 409
+    except (ValueError, FileNotFoundError, OSError) as error:
+        return jsonify(error=str(error) or 'The directory could not be renamed.'), 400
 
 @app.post('/api/admin/upload')
 def admin_upload():
@@ -992,10 +1428,17 @@ def announce():
     else:
         print('Passwords and the session key come from your environment or sanflix.env.')
 
+
+def start_library_monitor():
+    """Start optional filesystem polling when SANFLIX_LIBRARY_SCAN_INTERVAL_MINUTES is set."""
+    interval = os.environ.get('SANFLIX_LIBRARY_SCAN_INTERVAL_MINUTES', '0')
+    return media_library_service.start_periodic_scans(_catalog_path(), interval, app.logger)
+
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     announce()
     cleanup_old_hls()
+    start_library_monitor()
     print('Development server (SANFLIX_DEV=1). For sharing, run serve.py instead.')
     app.run(host=listen_host(), port=listen_port(), debug=False, use_reloader=False)

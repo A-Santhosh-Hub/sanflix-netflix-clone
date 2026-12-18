@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+node_modules
+__pycache__
+*.py[cod]
+sanflix.env
+database/*
+!database/.gitkeep
+media/*
+!media/*/
+media/*/*
+thumbnails/*
+hls_cache/*
+BackUp
+*.log

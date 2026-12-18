@@ -474,8 +474,110 @@
   padding: 34px;
 }
 .glass-ui .upload-dialog {
-  max-width: 560px;
+  width: min(100% - 32px, 980px);
+  max-width: 980px;
+  max-height: min(90vh, 920px);
+  overflow: auto;
 }
+.glass-ui .discovery-filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 22px;
+  padding: 15px 18px;
+  border: 1px solid var(--glass-border);
+  border-radius: 19px;
+  background: var(--glass-surface);
+  box-shadow: var(--glass-edge);
+  backdrop-filter: var(--glass-filter);
+}
+.glass-ui .discovery-filters label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.glass-ui .discovery-filters select,
+.glass-ui .discovery-filters input {
+  min-width: 145px;
+  min-height: 40px;
+  padding: 8px 11px;
+  border: 1px solid #ffffff24;
+  border-radius: 11px;
+  background: #141722;
+  color: var(--text-primary);
+  font: inherit;
+}
+.glass-ui .tag-filter-entry,
+.glass-ui .inventory-tools,
+.glass-ui .manager-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.glass-ui .tag-filter-entry input { min-width: 150px; }
+.glass-ui .tag-filter-entry .btn-info,
+.glass-ui .inventory-tools .btn-info,
+.glass-ui .manager-actions .btn-info {
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+.glass-ui .active-tag-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.glass-ui .active-filter-chip {
+  border: 1px solid var(--tag-color, #8b7cff);
+  border-radius: 999px;
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--tag-color, #8b7cff) 17%, transparent);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.glass-ui .filter-reset { border: 0; padding: 8px 10px; background: transparent; color: #c4cfff; cursor: pointer; }
+.glass-ui .channel-shortcuts { display: flex; gap: 9px; overflow-x: auto; margin: -10px 0 22px; padding: 3px 1px 8px; }
+.glass-ui .channel-shortcut { flex: 0 0 auto; border: 1px solid #c4cfff40; border-radius: 999px; padding: 9px 14px; background: #c4cfff0c; color: var(--text-secondary); cursor: pointer; }
+.glass-ui .channel-shortcut.active { border-color: #c4cfff95; background: #c4cfff27; color: #fff; }
+.glass-ui .manager-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 -4px 20px; padding: 4px 4px 10px; border-bottom: 1px solid #ffffff1c; }
+.glass-ui .manager-tabs button { flex: 0 0 auto; border: 1px solid transparent; border-radius: 999px; padding: 9px 14px; background: #ffffff08; color: var(--text-secondary); cursor: pointer; }
+.glass-ui .manager-tabs button.active { border-color: #c4cfff65; background: #c4cfff1c; color: #fff; }
+.glass-ui .manager-panel { min-height: 240px; }
+.glass-ui .manager-panel h3 { margin: 7px 0 12px; color: var(--text-primary); font-size: 18px; }
+.glass-ui .manager-panel > .muted { margin: 0 0 18px; color: var(--text-muted); }
+.glass-ui .manager-form { margin: 16px 0; padding: 16px; border: 1px solid #ffffff18; border-radius: 16px; background: #ffffff05; }
+.glass-ui .manager-form input,
+.glass-ui .manager-form select,
+.glass-ui .manager-form textarea { width: 100%; min-width: 0; }
+.glass-ui .manager-form textarea { resize: vertical; }
+.glass-ui .manager-form .manager-check { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--text-secondary); }
+.glass-ui .manager-form .manager-check input { width: auto; min-width: 0; accent-color: #9c91ff; }
+.glass-ui .manager-form .btn-play { max-width: 260px; }
+.glass-ui .metadata-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.glass-ui .metadata-field-grid > div { min-width: 0; }
+.glass-ui .manager-list { display: grid; gap: 9px; margin-top: 14px; }
+.glass-ui .manager-card { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #ffffff1a; border-radius: 15px; background: #ffffff07; }
+.glass-ui .manager-card-copy { display: grid; min-width: 0; flex: 1; gap: 4px; }
+.glass-ui .manager-card-copy strong { color: var(--text-primary); overflow-wrap: anywhere; }
+.glass-ui .manager-card-copy span,
+.glass-ui .manager-card details { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.glass-ui .manager-card details summary { color: #ffd3aa; cursor: pointer; }
+.glass-ui .manager-card ul { padding-left: 18px; }
+.glass-ui .manager-actions { flex-wrap: wrap; justify-content: end; }
+.glass-ui .manager-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+.glass-ui .danger-action { color: #ffc2cb !important; border-color: #ff415946 !important; }
+.glass-ui .inventory-tools { flex-wrap: wrap; margin: 10px 0 14px; }
+.glass-ui .inventory-tools > .form-input { flex: 1 1 210px; }
+.glass-ui .inventory-select { display: grid; place-items: center; margin: 0 !important; }
+.glass-ui .inventory-select input { width: 18px !important; height: 18px; accent-color: #9c91ff; }
+.glass-ui .tag-swatch { display: inline-block; width: 9px; height: 9px; margin: 0 5px 0 1px; border-radius: 50%; background: var(--tag-color, #8b7cff); }
+.glass-ui .metadata-preview { margin: 10px 0; padding: 11px 13px; border-radius: 12px; background: #c4cfff0b; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.glass-ui .manager-field-label { display: block; margin-bottom: 7px; color: #d0d5e3; font-size: 13px; }
+.glass-ui .channel-order-list { display: grid; gap: 6px; }
+.glass-ui .channel-order-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border: 1px solid #ffffff14; border-radius: 10px; color: var(--text-secondary); font-size: 12px; }
+.glass-ui .channel-order-row > div { display: flex; gap: 5px; }
+.glass-ui .channel-order-row button { padding: 4px 8px !important; }
+.glass-ui .manager-actions { justify-content: start; }
+.glass-ui .manager-actions .btn-play { width: auto; margin: 0; }
 .glass-ui .admin-dialog h2 {
   font-size: 25px;
   letter-spacing: -0.7px;
@@ -918,6 +1020,18 @@
   .glass-ui .admin-dialog h2 {
     font-size: 23px;
   }
+  .glass-ui .discovery-filters { align-items: stretch; padding: 12px; }
+  .glass-ui .discovery-filters > label,
+  .glass-ui .tag-filter-control { flex: 1 1 calc(50% - 10px); min-width: 0; }
+  .glass-ui .discovery-filters select,
+  .glass-ui .discovery-filters input { min-width: 0; width: 100%; }
+  .glass-ui .active-tag-filters { flex: 1 1 100%; }
+  .glass-ui .metadata-field-grid { grid-template-columns: 1fr; }
+  .glass-ui .manager-card { align-items: flex-start; flex-wrap: wrap; }
+  .glass-ui .manager-card-copy { flex-basis: calc(100% - 36px); }
+  .glass-ui .manager-actions { justify-content: flex-start; }
+  .glass-ui .manager-actions button { font-size: 12px; }
+  .glass-ui .upload-dialog { max-height: 92vh; padding: 23px 16px; }
   .glass-ui .toast {
     bottom: calc(98px + env(safe-area-inset-bottom));
     max-width: calc(100vw - 32px);
