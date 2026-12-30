@@ -4,6 +4,9 @@
   const {
     readStore,
     writeStore,
+    readProgress,
+    readResumeMemory,
+    writeResumeMemory,
     requestJSON,
     pathURL,
     escapeHTML: esc,
@@ -71,7 +74,7 @@
   }
   function readState() {
     favorites = readStore("sanflix_favorites", []);
-    progress = readStore("sanflix_progress", {});
+    progress = readProgress();
     history = readStore("sanflix_history", []);
   }
   function episodes(item) {
@@ -1024,13 +1027,16 @@
     if (oldId === newId) return;
     readState();
     favorites = [...new Set(favorites.map(id => id === oldId ? newId : id))];
-    if (progress[oldId]) {
-      progress[newId] = progress[oldId];
-      delete progress[oldId];
+    // Write back every stored position, including ones the resume setting currently hides.
+    const positions = readStore("sanflix_progress", {});
+    if (positions[oldId]) {
+      positions[newId] = positions[oldId];
+      delete positions[oldId];
     }
     history = history.map(entry => entry.id === oldId ? { ...entry, id: newId } : entry);
     writeStore("sanflix_favorites", favorites);
-    writeStore("sanflix_progress", progress);
+    writeStore("sanflix_progress", positions);
+    progress = readProgress();
     writeStore("sanflix_history", history);
   }
   function setupFilename(item, target, items) {
@@ -1344,6 +1350,50 @@
       box.classList.remove("hidden");
     } catch (_) {}
   }
+  function setupResumeSettings() {
+    const mode = $("resume-mode");
+    const amount = $("resume-amount");
+    const unit = $("resume-unit");
+    const showSettings = () => {
+      const saved = readResumeMemory();
+      mode.value = saved.mode;
+      amount.value = String(saved.amount);
+      unit.value = saved.unit;
+      $("resume-limit").classList.toggle("hidden", saved.mode !== "limited");
+    };
+    const save = () => {
+      if (!amount.reportValidity()) return;
+      writeResumeMemory({ mode: mode.value, amount: Number(amount.value), unit: unit.value });
+      showSettings();
+      readState();
+      render();
+      if (!queue) renderHero();
+    };
+    mode.addEventListener("change", () => {
+      // A half-typed duration should not block choosing Always or Never.
+      if (!amount.checkValidity()) amount.value = String(readResumeMemory().amount);
+      save();
+    });
+    amount.addEventListener("change", save);
+    unit.addEventListener("change", save);
+    showSettings();
+
+    const modal = $("playback-settings-modal");
+    if (!modal) return;
+    $("playback-settings-button").onclick = () => {
+      showSettings();
+      modal.classList.remove("hidden");
+      mode.focus();
+    };
+    $("playback-settings-close").onclick = closePlaybackSettings;
+    modal.addEventListener("click", event => {
+      if (event.target === modal) closePlaybackSettings();
+    });
+  }
+  function closePlaybackSettings() {
+    $("playback-settings-modal").classList.add("hidden");
+    $("playback-settings-button").closest("details")?.querySelector("summary")?.focus();
+  }
   document.addEventListener("DOMContentLoaded", () => {
     if (modern) {
       const gridKey = "sanflix_grid_size";
@@ -1429,6 +1479,12 @@
         titleActions.openChannelFromResults(anchor, {
           ids: browseQueue.map(item => item.id),
           defaultName: query,
+          getChannels: () => channels,
+          onAdded(channel, count) {
+            populateDiscoveryFilters();
+            render();
+            notify(`Added ${count} ${count === 1 ? "item" : "items"} to ${channel.name}`);
+          },
           onCreated(channel) {
             channels = [...channels.filter(entry => entry.id !== channel.id), channel]
               .sort((a, b) => a.name.localeCompare(b.name));
@@ -1486,6 +1542,7 @@
     $("tab-settings-modal").addEventListener("click", event => {
       if (event.target === $("tab-settings-modal")) closeTabSettings();
     });
+    setupResumeSettings();
     if (modern) photoBrowser = window.SanflixPhotos?.create($("photos-albums"), {
       onReload: load,
       onNavigate: route => navigate("photo", { route }),
@@ -1662,6 +1719,7 @@
       if (!modal) return;
       if (e.key === "Escape" && modal.id === "detail-modal") closeModal();
       if (e.key === "Escape" && modern && modal.id === "tab-settings-modal") closeTabSettings();
+      if (e.key === "Escape" && modal.id === "playback-settings-modal") closePlaybackSettings();
       if (e.key === "Tab") {
         const nodes = [
             ...modal.querySelectorAll(

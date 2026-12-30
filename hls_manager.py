@@ -1,6 +1,7 @@
 """Persistent HLS conversions shared by the server and command-line converter."""
 
 import json
+import logging
 from fractions import Fraction
 import os
 from pathlib import Path
@@ -53,7 +54,8 @@ def upscale_dimensions(video):
 
 
 def cache_dir(root, media_id, audio_index=None, *, upscale=False):
-    if not re.fullmatch(r'[a-f0-9]{12}', media_id):
+    # Managed files have 12-digit IDs; files in external libraries have 16.
+    if not re.fullmatch(r'[a-f0-9]{12}|[a-f0-9]{16}', media_id):
         raise ValueError('Invalid media ID')
     folder = contained_path(root, media_id)
     return Path(contained_path(folder, *variant_path(audio_index, upscale=upscale)))
@@ -204,6 +206,9 @@ def convert(root, media_id, source, *, force=False, force_transcode=False, gpu_e
                     result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
                     if result.returncode == 0:
                         break
+                    logging.getLogger(__name__).error(
+                        'FFmpeg could not convert %s: %s', media_id,
+                        (result.stderr or b'').decode('utf-8', 'replace').strip()[-2000:])
                     # This is our unique incomplete build, never a published cache.
                     _remove_build(folder, stage)
                     stage = None

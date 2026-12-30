@@ -1,6 +1,6 @@
 (function () {
             'use strict';
-            const {readStore, writeStore, streamURL, requestJSON, escapeHTML, displayTitle} = Sanflix;
+            const {readStore, writeStore, readProgress, readResumeMemory, streamURL, requestJSON, escapeHTML, displayTitle} = Sanflix;
             // ─── State ───
             const playerConfig = document.getElementById('player-config');
             let mediaId = playerConfig.dataset.mediaId;
@@ -11,7 +11,9 @@
             const tagsButton = document.getElementById('btn-player-tags');
             let queueKey = queue ? new URLSearchParams(location.search).get('queue') || '' : '';
             let playbackQueue = queue?.recall(queueKey);
-            const shuffledTitles = new Set([mediaId]);
+            // Position in the shuffled queue's trail, kept in the URL so browser history restores it.
+            let shuffleStep = 0;
+            let shuffledTitles;
             let itemRequest = 0;
             let itemLoading = false;
             let boundControls = false;
@@ -46,7 +48,8 @@
             let lastInputMode = 'pointer';
 
             function playerUrl(id, upscale = false) {
-                const context = queueKey ? `&queue=${encodeURIComponent(queueKey)}` : '';
+                const context = (queueKey ? `&queue=${encodeURIComponent(queueKey)}` : '') +
+                    (playbackQueue?.shuffled ? `&shuffle=${shuffleStep}` : '');
                 return `/player/${encodeURIComponent(id)}?return_to=${encodeURIComponent(returnTo)}${context}${upscale ? '&upscale=1080' : ''}`;
             }
             function backToLibrary() {
@@ -68,6 +71,7 @@
                 for (const id of ['btn-previous-video', 'btn-next-video']) {
                     document.getElementById(id).classList.toggle('hidden', titles.length < 2);
                 }
+                document.getElementById('btn-previous-video').disabled = Boolean(playbackQueue?.shuffled) && !canStepShuffle(-1);
                 document.getElementById('btn-player-shuffle').classList.toggle('hidden',
                     !playbackQueue?.shuffled || !titles.some(item => item.id !== mediaId && queue.isVideo(item)));
                 pip?.setAvailable(queue.isVideo(mediaData));
@@ -80,9 +84,32 @@
                 }
             }
 
+            function canStepShuffle(direction) {
+                return Boolean(playbackQueue?.shuffled && playbackQueue.trail[shuffleStep + direction]);
+            }
+
             function playAdjacent(direction) {
+                // Shuffled videos are browser history entries, so stepping through them is Back or Forward.
+                if (canStepShuffle(direction)) {
+                    window.history.go(direction);
+                    return;
+                }
+                if (playbackQueue?.shuffled) {
+                    if (direction > 0) shuffleTitle();
+                    return;
+                }
                 const item = queue.adjacent(queueTitles(), mediaId, direction);
                 if (item) switchTitle(item.id);
+            }
+
+            function startTrail(id) {
+                shuffleStep = Math.max(0, Number.parseInt(new URLSearchParams(location.search).get('shuffle'), 10) || 0);
+                if (playbackQueue?.shuffled && playbackQueue.trail[shuffleStep] !== id) {
+                    shuffleStep = 0;
+                    playbackQueue.trail = [id];
+                    queue.saveTrail(queueKey, playbackQueue.trail);
+                }
+                shuffledTitles = new Set([id, ...(playbackQueue?.trail || [])]);
             }
 
             function shuffleTitle() {
@@ -90,18 +117,53 @@
                 if (item) switchTitle(item.id);
             }
 
-            function switchTitle(id, upscale = false) {
+            function switchTitle(id, upscale = false, newQueue = false) {
                 if (!queue) {
                     window.location.replace(playerUrl(id, upscale));
                     return;
                 }
-                window.history.replaceState(null, '', playerUrl(id, upscale || (id === mediaId && activeUpscale)));
-                if (id === mediaId && (mediaData || itemLoading) && (!upscale || activeUpscale)) return;
-                shuffledTitles.add(id);
+                if (id === mediaId && !newQueue) {
+                    window.history.replaceState(null, '', playerUrl(id, upscale || activeUpscale));
+                    if ((mediaData || itemLoading) && (!upscale || activeUpscale)) return;
+                } else {
+                    if (newQueue) {
+                        shuffleStep = 0;
+                        shuffledTitles = new Set();
+                        if (playbackQueue) playbackQueue.trail = [id];
+                    } else if (playbackQueue?.shuffled) {
+                        playbackQueue.trail = [...playbackQueue.trail.slice(0, ++shuffleStep), id];
+                    }
+                    if (playbackQueue?.shuffled) queue.saveTrail(queueKey, playbackQueue.trail);
+                    // Each video gets its own entry so Back returns to the one watched before it.
+                    window.history.pushState(null, '', playerUrl(id, upscale || (id === mediaId && activeUpscale)));
+                    shuffledTitles.add(id);
+                    if (id === mediaId && (mediaData || itemLoading) && (!upscale || activeUpscale)) return;
+                }
                 void init(id, upscale);
             }
 
+            function restoreTitle() {
+                const match = location.pathname.match(/^\/player\/([^/]+)$/);
+                if (!match) return;
+                const id = decodeURIComponent(match[1]);
+                const query = new URLSearchParams(location.search);
+                const key = query.get('queue') || '';
+                if (key !== queueKey) {
+                    queueKey = key;
+                    playbackQueue = queue.recall(key);
+                    shuffledTitles = new Set(playbackQueue?.trail);
+                }
+                const target = query.get('return_to') || '/';
+                returnTo = /^\/(?![\/\\])/.test(target) ? target : '/';
+                shuffleStep = Math.max(0, Number.parseInt(query.get('shuffle'), 10) || 0);
+                shuffledTitles.add(id);
+                const upscale = query.get('upscale') === '1080';
+                if (id !== mediaId || upscale !== activeUpscale) void init(id, upscale);
+                else if (mediaData) updateQueueControls();
+            }
+
             // ─── Elements ───
+            const surface = document.getElementById('player-wrapper');
             const video = document.getElementById('video');
             const controls = document.getElementById('player-controls');
             const loading = document.getElementById('player-loading');
@@ -227,7 +289,7 @@
                     liveMaxHeight = streamInfo.live_max_height || 1080;
                     isTranscoded = streamStrategy !== 'direct';
                     totalDuration = Number(mediaData.duration_seconds) || 0;
-                    const saved = readStore('sanflix_progress', {})[mediaId];
+                    const saved = readProgress()[mediaId];
                     const startTime = saved && saved.time > 5 && saved.percent < 99 ? saved.time : 0;
                     document.getElementById('player-title').textContent = displayTitle({...mediaData, show: null});
                     const show = [mediaData.show];
@@ -240,12 +302,14 @@
                     timeTotal.textContent = formatTime(totalDuration);
                     video.poster = mediaData.media_type === 'audio' ? '/static/audio.svg' : '';
                     if (!boundControls) {
+                        surface.tabIndex = -1;
                         setupPlaybackEvents();
                         setupControls();
                         setupKeyboard();
                         setupDoubleTapSeek();
                         bindAudioTracks();
                         boundControls = true;
+                        focusPlayer();
                     }
                     renderAudioTracks();
                     setupEpisodes();
@@ -395,6 +459,7 @@
                         status.textContent = 'Audio could not be changed. Please try again.';
                     }
                 });
+                select.addEventListener('change', releasePointerFocus);
             }
 
             function seekTo(time) {
@@ -405,11 +470,41 @@
                 else video.currentTime = position;
             }
 
+            // Keyboard shortcuts and auto-hide both depend on no control holding focus after it is used.
+            function focusPlayer() {
+                surface.focus?.({preventScroll: true});
+            }
+
+            function releasePointerFocus() {
+                if (lastInputMode === 'pointer') focusPlayer();
+            }
+
+            function leavePopover() {
+                // Clicking from a popover into a text field should leave the caret there.
+                if (!document.activeElement?.matches('input, select, textarea')) focusPlayer();
+            }
+
+            function closePanel(id) {
+                const panel = document.getElementById(id);
+                if (!panel.classList.contains('open')) return false;
+                panel.classList.remove('open');
+                focusPlayer();
+                showControls();
+                return true;
+            }
+
             function setupControls() {
+                controls.addEventListener('click', event => {
+                    // Browsers report a click count of 0 when a button is activated from the keyboard.
+                    if (event.detail > 0 && event.target.closest('button, [role="slider"]') && !titleActions?.isOpen()) focusPlayer();
+                });
+                document.getElementById('volume-slider').addEventListener('change', releasePointerFocus);
+                for (const id of Object.keys(shortcutKeys)) describeControl(id);
                 // Play/Pause
                 document.getElementById('btn-playpause').addEventListener('click', togglePlay);
                 document.addEventListener('pointerdown', showControls, {passive: true});
-                document.addEventListener('focusin', showControls);
+                // Returning focus to the video happens as the controls hide, so it must not bring them back.
+                document.addEventListener('focusin', event => { if (event.target !== surface) showControls(); });
 
                 // Time update
                 video.addEventListener('timeupdate', () => {
@@ -519,9 +614,7 @@
                     const episode = findNextEpisode();
                     if (episode) switchTitle(episode.id);
                 });
-                document.getElementById('ep-close').addEventListener('click', () => {
-                    document.getElementById('episode-sidebar').classList.remove('open');
-                });
+                document.getElementById('ep-close').addEventListener('click', () => closePanel('episode-sidebar'));
 
                 // Episode number visibility
                 document.getElementById('btn-episode-numbers').addEventListener('click', () => {
@@ -529,25 +622,32 @@
                     const button = document.getElementById('btn-episode-numbers');
                     button.setAttribute('aria-pressed', String(hidden));
                     const label = hidden ? 'Show episode numbers' : 'Hide episode numbers';
-                    button.setAttribute('aria-label', label);
-                    button.title = label;
+                    describeControl('btn-episode-numbers', label);
                     showControls();
                 });
 
                 // Metadata panel
                 document.getElementById('btn-metadata').addEventListener('click', toggleMetadata);
-                document.getElementById('meta-close').addEventListener('click', () => {
-                    document.getElementById('metadata-panel').classList.remove('open');
-                });
+                document.getElementById('meta-close').addEventListener('click', () => closePanel('metadata-panel'));
 
                 // Video ended
                 video.addEventListener('ended', onVideoEnded);
 
                 // Mouse move — show/hide controls
-                document.addEventListener('mousemove', () => { lastInputMode = 'pointer'; showControls(); });
+                let pointerX, pointerY;
+                document.addEventListener('mousemove', event => {
+                    // Browsers also send this event when the page changes beneath a still pointer.
+                    if (event.screenX === pointerX && event.screenY === pointerY) return;
+                    pointerX = event.screenX;
+                    pointerY = event.screenY;
+                    lastInputMode = 'pointer';
+                    showControls();
+                });
                 document.addEventListener('pointerdown', () => { lastInputMode = 'pointer'; }, true);
                 controls.addEventListener('focusin', showControls);
-                controls.addEventListener('focusout', () => setTimeout(showControls, 0));
+                controls.addEventListener('focusout', () => setTimeout(() => {
+                    if (controls.classList.contains('visible')) showControls();
+                }, 0));
 
                 // Initially show controls, then auto-hide
                 showControls();
@@ -584,7 +684,7 @@
             }
 
             function updatePlayIcon() {
-                document.getElementById('btn-playpause').setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
+                describeControl('btn-playpause', isPlaying ? 'Pause' : 'Play');
                 const icon = document.getElementById('icon-play');
                 if (isPlaying) {
                     icon.innerHTML = '<rect x="6" y="4" width="4" height="16" fill="currentColor"></rect><rect x="14" y="4" width="4" height="16" fill="currentColor"></rect>';
@@ -595,7 +695,7 @@
 
             function updateVolumeIcon() {
                 const icon = document.getElementById('icon-volume');
-                document.getElementById('btn-volume').setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+                describeControl('btn-volume', video.muted ? 'Unmute' : 'Mute');
                 if (video.muted || video.volume === 0) {
                     icon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>';
                 } else {
@@ -636,6 +736,8 @@
                         document.getElementById('episode-sidebar').classList.remove('open');
                         controls.classList.remove('visible');
                         document.body.classList.remove('controls-visible');
+                        // A hidden control or drawer must not keep the keyboard.
+                        if (document.activeElement !== surface) focusPlayer();
                     }
                 }, 3000);
             }
@@ -756,7 +858,7 @@
                 let channels = [];
                 titleActions.openDestinations(saveTitleButton, {
                     trigger: saveTitleButton, ids: [item.id], getChannels: () => channels,
-                    getSaved: () => inMyList(title), setSaved: save, onClose: showControls,
+                    getSaved: () => inMyList(title), setSaved: save, onClose: showControls, restoreFocus: leavePopover,
                     async loadChannels() { channels = await requestJSON('/api/channels'); },
                 });
             });
@@ -768,7 +870,7 @@
                     if (mediaData === item && document.getElementById('metadata-panel').classList.contains('open')) paintPlayerTags?.();
                 };
                 titleActions.toggleTags(tagsButton, item, {
-                    ...playerTagOptions(item), onChanged: paint, onLoaded: paint,
+                    ...playerTagOptions(item), restoreFocus: leavePopover, onChanged: paint, onLoaded: paint,
                 });
             });
 
@@ -870,7 +972,9 @@
 
                 // Give viewers a visible, cancellable transition to the next episode.
                 let next = findNextEpisode();
-                if (playbackQueue?.shuffled) next = queue.random(queueTitles(), mediaId, shuffledTitles);
+                const replay = canStepShuffle(1);
+                if (replay) next = allMedia.find(item => item.id === playbackQueue.trail[shuffleStep + 1]);
+                else if (playbackQueue?.shuffled) next = queue.random(queueTitles(), mediaId, shuffledTitles);
                 else if (playbackQueue && !playbackQueue.ids.includes(next?.id)) next = null;
                 if (next) {
                     document.getElementById('up-next-label').textContent = 'UP NEXT';
@@ -879,7 +983,8 @@
                     document.getElementById('up-next-play').textContent = 'Play next';
                     const playNext = () => {
                         clearTimeout(nextTimer);
-                        switchTitle(next.id);
+                        if (replay) playAdjacent(1);
+                        else switchTitle(next.id);
                     };
                     document.getElementById('up-next-play').onclick = playNext;
                     document.getElementById('up-next-cancel').onclick = () => {
@@ -914,6 +1019,10 @@
 
             function saveProgress() {
                 if (!mediaData || finished || video.ended) return;
+                if (readResumeMemory().mode === 'never') {
+                    addToHistory();
+                    return;
+                }
                 const duration = (isTranscoded && totalDuration) ? totalDuration : video.duration;
                 if (!Number.isFinite(duration) || duration < 10) return;
                 const progress = readStore('sanflix_progress', {});
@@ -948,89 +1057,96 @@
             }
 
             // ─── Keyboard Shortcuts ───
+            // Each key activates its control. The same table supplies the control's tooltip.
+            const shortcutKeys = {
+                'btn-back': 'Esc',
+                'btn-playpause': 'K',
+                'btn-rewind': '←',
+                'btn-forward': '→',
+                'btn-volume': 'M',
+                'btn-previous-video': '[',
+                'btn-next-video': ']',
+                'btn-next': 'N',
+                'btn-player-shuffle': 'R',
+                'btn-player-save': 'C',
+                'btn-player-tags': 'T',
+                'btn-speed': 'S',
+                'btn-episodes': 'E',
+                'btn-episode-numbers': 'O',
+                'btn-hls': 'H',
+                'player-upscale': 'U',
+                'btn-metadata': 'I',
+                'btn-pip': 'P',
+                'btn-fullscreen': 'F',
+            };
+            const controlForKey = new Map(Object.entries(shortcutKeys).map(([id, key]) => [key.toLowerCase(), id]));
+            const ariaKeys = {'←': 'ArrowLeft', '→': 'ArrowRight', Esc: 'Escape', K: 'K Space'};
+
+            function describeControl(id, label) {
+                const button = document.getElementById(id);
+                if (!button) return;
+                const key = shortcutKeys[id];
+                if (label) button.setAttribute('aria-label', label);
+                else label = button.getAttribute?.('aria-label') || '';
+                button.dataset.shortcut = key;
+                button.setAttribute('aria-keyshortcuts', ariaKeys[key] || key);
+                button.title = `${label} (${key})`;
+            }
+
+            function changeVolume(amount) {
+                video.volume = Math.max(0, Math.min(1, video.volume + amount));
+                document.getElementById('volume-slider').value = video.volume;
+                updateVolumeIcon();
+            }
+
             function setupKeyboard() {
                 document.addEventListener('keydown', (e) => {
                     if (e.defaultPrevented || titleActions?.isOpen()) return;
                     lastInputMode = 'keyboard';
-                    if (e.key === 'Tab') showControls();
+                    if (e.key === 'Tab') {
+                        const wereHidden = !controls.classList.contains('visible');
+                        showControls();
+                        // Hidden controls cannot take focus, so the first Tab would otherwise land nowhere.
+                        if (wereHidden) {
+                            e.preventDefault();
+                            document.getElementById('btn-playpause').focus();
+                            return;
+                        }
+                    }
+                    const preparing = document.getElementById('hls-panel').classList.contains('show');
                     if (e.key === 'Escape') {
-                        if (document.getElementById('hls-panel').classList.contains('show')) { closeHLSPanel(); return; }
-                        for (const id of ['metadata-panel', 'episode-sidebar']) {
-                            const panel = document.getElementById(id);
-                            if (panel.classList.contains('open')) { panel.classList.remove('open'); showControls(); return; }
-                        }
+                        if (preparing) closeHLSPanel();
+                        else if (closePanel('metadata-panel') || closePanel('episode-sidebar')) return;
+                        else if (e.target?.closest('input, select, textarea, button, [role="slider"]')) focusPlayer();
+                        else if (document.fullscreenElement) document.exitFullscreen();
+                        else backToLibrary();
+                        return;
                     }
-                    if (queue && !e.altKey && !e.ctrlKey && !e.metaKey &&
-                        !e.target?.closest('input, select, textarea, [contenteditable="true"]')) {
-                        const action = {'[': () => playAdjacent(-1), ']': () => playAdjacent(1)};
-                        if (action[e.key]) {
-                            e.preventDefault();
-                            action[e.key]();
-                            return;
-                        }
-                        if (e.key.toLowerCase() === 'r' && playbackQueue?.shuffled) {
-                            e.preventDefault();
-                            shuffleTitle();
-                            return;
-                        }
+                    if (preparing || e.altKey || e.ctrlKey || e.metaKey ||
+                        e.target?.closest('input:not([type="range"]), select, textarea, [contenteditable="true"], #pip-library')) return;
+                    // Leave these keys to a control reached with Tab, and to scrolling inside an open drawer.
+                    const native = e.target?.closest('.metadata-panel, .episode-sidebar') ? /^( |Arrow.*)$/
+                        : e.target?.closest('input') ? /^Arrow/ : e.target?.closest('button') ? /^ $/ : null;
+                    if (native?.test(e.key)) return;
+
+                    const repeatable = {
+                        ArrowLeft: () => seekTo(playbackPosition() - 10),
+                        ArrowRight: () => seekTo(playbackPosition() + 10),
+                        ArrowUp: () => changeVolume(0.1),
+                        ArrowDown: () => changeVolume(-0.1),
+                    }[e.key];
+                    if (repeatable) {
+                        e.preventDefault();
+                        repeatable();
+                        showControls();
+                        return;
                     }
-                    if (e.target?.closest('input, select, textarea, button, [role="slider"]')) return;
-                    switch (e.key) {
-                        case ' ':
-                        case 'k':
-                            e.preventDefault();
-                            togglePlay();
-                            break;
-                        case 'f':
-                        case 'F':
-                            e.preventDefault();
-                            toggleFullscreen();
-                            break;
-                        case 'ArrowLeft':
-                            e.preventDefault();
-                            if (isTranscoded) {
-                                document.getElementById('btn-rewind').click();
-                            } else {
-                                video.currentTime = Math.max(0, video.currentTime - 10);
-                            }
-                            showControls();
-                            break;
-                        case 'ArrowRight':
-                            e.preventDefault();
-                            if (isTranscoded) {
-                                document.getElementById('btn-forward').click();
-                            } else {
-                                video.currentTime = Math.min(video.duration, video.currentTime + 10);
-                            }
-                            showControls();
-                            break;
-                        case 'ArrowUp':
-                            e.preventDefault();
-                            video.volume = Math.min(1, video.volume + 0.1);
-                            document.getElementById('volume-slider').value = video.volume;
-                            updateVolumeIcon();
-                            showControls();
-                            break;
-                        case 'ArrowDown':
-                            e.preventDefault();
-                            video.volume = Math.max(0, video.volume - 0.1);
-                            document.getElementById('volume-slider').value = video.volume;
-                            updateVolumeIcon();
-                            showControls();
-                            break;
-                        case 'm':
-                        case 'M':
-                            video.muted = !video.muted;
-                            updateVolumeIcon();
-                            break;
-                        case 'Escape':
-                            if (document.fullscreenElement) {
-                                document.exitFullscreen();
-                            } else {
-                                backToLibrary();
-                            }
-                            break;
-                    }
+                    const button = document.getElementById(e.key === ' ' ? 'btn-playpause' : controlForKey.get(e.key.toLowerCase()));
+                    if (!button || button.disabled || button.classList.contains('hidden')) return;
+                    e.preventDefault();
+                    if (e.repeat) return;
+                    showControls();
+                    button.click();
                 });
             }
 
@@ -1045,6 +1161,8 @@
                 wrapper.addEventListener('click', (e) => {
                     // Ignore clicks on controls
                     if (e.target.closest('.player-controls') || e.target.closest('.ctrl-btn')) return;
+                    // This click only dismisses the open Save or Tags popover.
+                    if (titleActions?.isOpen()) return;
 
                     const rect = wrapper.getBoundingClientRect();
                     const x = e.clientX - rect.left;
@@ -1101,7 +1219,9 @@
             }
 
             function closeHLSPanel() {
-                document.getElementById('hls-panel').classList.remove('show');
+                const panel = document.getElementById('hls-panel');
+                if (panel.classList.contains('show')) focusPlayer();
+                panel.classList.remove('show');
                 if (hlsPollTimer) clearInterval(hlsPollTimer);
             }
 
@@ -1287,11 +1407,11 @@
                     queueKey = key || '';
                     playbackQueue = queue.recall(queueKey);
                     returnTo = url;
-                    shuffledTitles.clear();
-                    shuffledTitles.add(id);
-                    switchTitle(id, upscale);
+                    switchTitle(id, upscale, true);
                     if (mediaData) updateQueueControls();
                 });
             }
+            startTrail(mediaId);
+            if (queue) window.addEventListener('popstate', restoreTitle);
             init(mediaId, new URLSearchParams(location.search).get('upscale') === '1080');
         })();

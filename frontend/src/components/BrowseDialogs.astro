@@ -11,6 +11,28 @@ import PreviewSound from "./PreviewSound.astro";
     <div id="tab-settings-options"></div>
   </div>
 </div>
+<div class="modal-overlay hidden" id="playback-settings-modal" role="dialog" aria-modal="true" aria-labelledby="playback-settings-title">
+  <div class="modal-content admin-dialog">
+    <button id="playback-settings-close" class="modal-close" type="button" aria-label="Close playback settings"><Icon name="x-mark" /></button>
+    <h2 id="playback-settings-title">Playback settings</h2>
+    <div class="admin-form">
+      <label for="resume-mode">Resume where I left off</label>
+      <select id="resume-mode">
+        <option value="always">Always</option>
+        <option value="limited">For a limited time</option>
+        <option value="never">Never</option>
+      </select>
+      <div class="resume-limit hidden" id="resume-limit">
+        <label for="resume-amount">Remember my place for</label>
+        <div>
+          <input id="resume-amount" type="number" min="1" max="999" step="1" value="6" required />
+          <select id="resume-unit" aria-label="Unit of time"><option value="days">days</option><option value="weeks">weeks</option><option value="months">months</option></select>
+        </div>
+      </div>
+      <small>Counted from when you last watched each video. Older videos start from the beginning and leave Continue Watching. Saved in this browser.</small>
+    </div>
+  </div>
+</div>
 <div class="modal-overlay detail-view hidden" id="detail-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <article class="modal-content title-dialog">
     <button class="detail-back btn-info" id="modal-close" type="button"><Icon name="arrow-left" /> Back to browsing</button>

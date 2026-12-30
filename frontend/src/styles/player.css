@@ -23,10 +23,17 @@
     opacity 0.22s,
     visibility 0.22s;
 }
-.player-controls.visible,
-.player-controls:focus-within {
+.player-page:not(.controls-visible) .player-wrapper {
+  cursor: none;
+}
+.player-wrapper:focus {
+  outline: none;
+}
+.player-controls.visible {
   opacity: 1;
   visibility: visible;
+  /* Visible at once, so the keyboard can reach a control while it fades in. */
+  transition: opacity 0.22s;
 }
 .controls-top,
 .controls-bottom {
@@ -52,8 +59,9 @@
 .controls-top .ctrl-btn {
   background: #242221d4;
 }
-.player-title-action {
+.ctrl-btn.player-title-action {
   display: inline-flex;
+  align-items: center;
   flex: none;
   width: auto;
   gap: 0.35rem;
@@ -395,7 +403,7 @@
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--border);
 }
-.player-drawer :is(.meta-label, .ep-duration, footer) {
+.player-drawer :is(.meta-label, .ep-duration) {
   color: var(--muted);
   font-size: 0.73rem;
 }
@@ -408,8 +416,7 @@
   margin-bottom: 0.4rem;
   font-weight: 740;
 }
-.player-manage-tools > button,
-.player-drawer footer {
+.player-manage-tools > button {
   margin-top: 0.65rem;
 }
 #ep-seasons-list :is(h4, .season-header) {
@@ -494,7 +501,7 @@
   .audio-control select {
     max-width: 7rem;
   }
-  .player-title-action { padding-inline: 0; justify-content: center; }
+  .ctrl-btn.player-title-action { width: 2rem; padding-inline: 0; justify-content: center; }
   .player-title-action span { display: none; }
 }
 

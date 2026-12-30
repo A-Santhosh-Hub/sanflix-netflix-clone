@@ -1,13 +1,11 @@
 ---
 import Brand from "./Brand.astro";
 const { browse = false } = Astro.props;
-import Credit from "./Credit.astro";
 ---
 <footer class="site-footer">
   <Brand />
   {browse && <p class="network-link hidden" id="network-link"></p>}
   <div>
     {browse && <a href="#shared-links" id="shares-link">Shared links</a>}
-    <Credit />
   </div>
 </footer>

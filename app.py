@@ -112,15 +112,9 @@ def csrf_token():
         session['csrf_token'] = secrets.token_hex(24)
     return session['csrf_token']
 
-# The developer credit shown (and linked) on every page; change it here only.
-DEVELOPER_NAME = 'Santhosh A · @A-Santhosh-Hub'
-DEVELOPER_URL = 'https://github.com/A-Santhosh-Hub'
-
 app.context_processor(lambda: {
     'app_name': app.config['SANFLIX_APP_NAME'],
     'csrf_token': csrf_token,
-    'developer_name': DEVELOPER_NAME,
-    'developer_url': DEVELOPER_URL,
 })
 
 def peer_is_loopback():

@@ -18,7 +18,7 @@
       label.textContent = compact ? "1080p" : text;
       button.dataset.upscaled = String(active);
       button.setAttribute("aria-label", text);
-      button.title = text;
+      button.title = text + (button.dataset.shortcut ? ` (${button.dataset.shortcut})` : "");
       button.disabled = busy(state) && !active;
 
       const status = state.status === "error" ? state.error

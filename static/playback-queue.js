@@ -28,6 +28,7 @@
   function remember(items, shuffled) {
     const key = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const queue = { ids: ordered(items).map(item => item.id), shuffled };
+    if (shuffled) queue.trail = [];
     try {
       const storage = root.sessionStorage;
       const keys = Object.keys(storage).filter(name => name.startsWith(prefix)).sort();
@@ -46,10 +47,19 @@
     try {
       const queue = JSON.parse(root.sessionStorage.getItem(prefix + key));
       if (!Array.isArray(queue?.ids) || !queue.ids.every(id => typeof id === "string")) return null;
-      return { ids: [...new Set(queue.ids)], shuffled: queue.shuffled === true };
+      const trail = Array.isArray(queue.trail) ? queue.trail.filter(id => typeof id === "string") : [];
+      return { ids: [...new Set(queue.ids)], shuffled: queue.shuffled === true, trail };
     } catch (_) {
       return null;
     }
+  }
+
+  // The trail lists shuffled videos in the order they were watched. The player URL holds the position in it.
+  function saveTrail(key, trail) {
+    try {
+      const queue = JSON.parse(root.sessionStorage.getItem(prefix + key));
+      if (queue) root.sessionStorage.setItem(prefix + key, JSON.stringify({ ...queue, trail }));
+    } catch (_) { /* Playback continues; only the shuffle history is lost on reload. */ }
   }
 
   function random(items, current, played = new Set()) {
@@ -67,5 +77,5 @@
     return items[(index + direction + items.length) % items.length];
   }
 
-  root.SanflixQueue = { isVideo, isPlayable, ordered, remember, recall, random, adjacent };
+  root.SanflixQueue = { isVideo, isPlayable, ordered, remember, recall, saveTrail, random, adjacent };
 })(window);

@@ -62,6 +62,7 @@ const tabHref = (key: string) => key === "all" ? "/" : key === "photo" ? "/?tab=
           {browse ? <Fragment>
             <button class="menu-item" id="admin-login-link" type="button"><Icon name="cog-6-tooth" /><span>Manage library</span></button>
             <button class="menu-item" id="tab-settings-button" type="button"><Icon name="adjustments-horizontal" /><span>Configure tabs</span></button>
+            <button class="menu-item" id="playback-settings-button" type="button"><Icon name="clock" /><span>Playback settings</span></button>
             <button class="menu-item" id="autoplay-previews" type="button" data-keep-menu-open aria-pressed="false"><Icon name="play-circle" /><span>Autoplay previews</span></button>
           </Fragment> : <a class="menu-item" href="/"><Icon name="home" /><span>Library home</span></a>}
           <Appearance />
