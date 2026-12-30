@@ -91,7 +91,22 @@
       ><a href="#channels" class="nav-link" data-filter="channels">Channels</a
       ><a href="#hub" class="nav-link" data-filter="hub">Collections</a>
     </nav>
-    <div class="tab-settings-modal hidden" id="tab-settings-modal" role="dialog" aria-modal="true" aria-labelledby="tab-settings-title"><div class="tab-settings-card"><button id="tab-settings-close" class="modal-close" type="button" aria-label="Close tab settings">×</button><h2 id="tab-settings-title">Configure tabs</h2><p>Choose which sections appear in navigation.</p><div id="tab-settings-options"></div></div></div>
+    <div class="tab-settings-modal hidden" id="tab-settings-modal" role="dialog" aria-modal="true" aria-labelledby="tab-settings-title"><div class="tab-settings-card"><button id="tab-settings-close" class="modal-close" type="button" aria-label="Close tab settings">×</button><h2 id="tab-settings-title">Configure tabs</h2><p>Choose which sections appear in navigation.</p><div id="tab-settings-options"></div>
+      <h2 class="playback-settings-heading">Playback settings</h2>
+      <label for="resume-mode">Resume where I left off</label>
+      <select id="resume-mode">
+        <option value="always">Always</option>
+        <option value="limited">For a limited time</option>
+        <option value="never">Never</option>
+      </select>
+      <div class="resume-limit hidden" id="resume-limit">
+        <label for="resume-amount">Remember my place for</label>
+        <div>
+          <input id="resume-amount" type="number" min="1" max="999" step="1" value="6" required />
+          <select id="resume-unit" aria-label="Unit of time"><option value="days">days</option><option value="weeks">weeks</option><option value="months">months</option></select>
+        </div>
+      </div>
+    </div></div>
     <section class="hero" id="hero" aria-label="Featured in your library">
       <div class="hero-background" id="hero-bg"></div>
       <div class="hero-gradient"></div>
@@ -231,7 +246,6 @@
       <p>Your library. Your cinema.</p>
       <p class="network-link hidden" id="network-link"></p>
       <div>
-        <strong>{% include '_credit.html' %}</strong> ·
         <a href="#" id="shares-link">Shared links</a>
       </div>
     </footer>

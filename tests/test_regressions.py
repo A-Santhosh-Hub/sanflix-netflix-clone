@@ -360,6 +360,16 @@ class RegressionTests(unittest.TestCase):
             stream.write(b'replaced')
         self.assertFalse(hls_manager.playlist_ready(self.hls, self.mid, self.video, 2, upscale=True))
 
+    def test_external_library_ids_can_be_prepared_and_upscaled(self):
+        external = '0123456789abcdef'
+        self.assertEqual(hls_manager.job_status(self.hls, external)['status'], 'not_started')
+        hls_manager.convert(self.hls, external, self.video, upscale=True)
+        status = hls_manager.job_status(self.hls, external, self.video, upscale=True)
+        self.assertEqual(status['playlist'], f'/hls/{external}/upscale-1080-v1/playlist.m3u8')
+        for invalid in ('0123456789abcd', '../0123456789ab', external + '0'):
+            with self.assertRaises(ValueError):
+                hls_manager.cache_dir(self.hls, invalid)
+
     def test_upscale_targets_preserve_display_shape_and_skip_hd_and_hdr(self):
         self.assertEqual(hls_manager.upscale_dimensions({'width': 640, 'height': 480}), (1440, 1080))
         self.assertEqual(hls_manager.upscale_dimensions({'width': 640, 'height': 360,

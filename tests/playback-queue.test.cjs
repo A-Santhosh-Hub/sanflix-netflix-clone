@@ -29,6 +29,10 @@ test("a playback snapshot keeps the browser's order and excludes photos and dupl
   assert.deepEqual(Array.from(snapshot.ids), ["third", "first", "audio"]);
   assert.equal(snapshot.shuffled, true);
   assert.equal(queue.recall("unrelated"), null);
+  assert.deepEqual(Array.from(snapshot.trail), []);
+  queue.saveTrail(key, ["third", "first"]);
+  assert.deepEqual(Array.from(queue.recall(key).trail), ["third", "first"]);
+  assert.deepEqual(Array.from(queue.recall(key).ids), ["third", "first", "audio"]);
 });
 
 test("previous and next follow the snapshot through both ends", () => {

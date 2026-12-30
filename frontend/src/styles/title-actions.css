@@ -21,7 +21,7 @@
   max-height: min(16rem, 37dvh);
   margin-block: 0.65rem;
 }
-.destination-options label,
+.destination-options :is(label, button),
 .destination-create {
   display: flex;
   align-items: center;
@@ -34,9 +34,10 @@
   cursor: pointer;
 }
 .destination-options label:hover,
+.destination-options button:hover:not(:disabled),
 .destination-options label:focus-within,
 .destination-create:hover { background: var(--raised); }
-.destination-options label span { overflow-wrap: anywhere; }
+.destination-options :is(label, button) span { overflow-wrap: anywhere; }
 .destination-options small {
   color: var(--muted);
   margin-left: auto;
@@ -71,8 +72,10 @@
 }
 .search-channel-form {
   grid-template-columns: minmax(0, 1fr) auto;
-  margin-top: 0.75rem;
+  margin-top: 0.45rem;
 }
+.existing-channels { margin-top: 0.75rem; }
+.destination-heading { display: block; margin-top: 0.75rem; font-size: 0.86rem; }
 .destination-status {
   color: var(--muted);
   margin-top: 0.55rem;

@@ -39,6 +39,36 @@
       /* playback still works */
     }
   }
+  const resumeKey = "sanflix_resume_memory";
+  const resumeUnits = ["days", "weeks", "months"];
+  function readResumeMemory() {
+    const saved = readStore(resumeKey, {});
+    return {
+      mode: ["always", "limited", "never"].includes(saved.mode) ? saved.mode : "always",
+      amount: Number.isInteger(saved.amount) && saved.amount > 0 && saved.amount <= 999 ? saved.amount : 6,
+      unit: resumeUnits.includes(saved.unit) ? saved.unit : "months",
+    };
+  }
+  function writeResumeMemory(value) {
+    writeStore(resumeKey, value);
+  }
+  // Expired positions are ignored, not deleted, so choosing a longer time brings them back.
+  function readProgress() {
+    const progress = readStore("sanflix_progress", {});
+    const { mode, amount, unit } = readResumeMemory();
+    if (mode === "always") return progress;
+    if (mode === "never") return {};
+    const cutoff = new Date();
+    if (unit === "months") {
+      const day = cutoff.getDate();
+      cutoff.setMonth(cutoff.getMonth() - amount);
+      // 31 August minus six months is the end of February, not early March.
+      if (cutoff.getDate() !== day) cutoff.setDate(0);
+    } else cutoff.setDate(cutoff.getDate() - amount * (unit === "weeks" ? 7 : 1));
+    return Object.fromEntries(
+      Object.entries(progress).filter(([, item]) => (item.timestamp || 0) >= cutoff.getTime()),
+    );
+  }
   function pathURL(prefix, path) {
     return prefix + String(path).split("/").map(encodeURIComponent).join("/");
   }
@@ -155,6 +185,9 @@
     appName: global.document.querySelector('meta[name="application-name"]')?.content || "Sanflix",
     readStore,
     writeStore,
+    readProgress,
+    readResumeMemory,
+    writeResumeMemory,
     pathURL,
     streamURL,
     escapeHTML,

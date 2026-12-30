@@ -64,7 +64,8 @@
         observer?.disconnect();
         popup = null;
         options.onClose?.();
-        if (restore) (anchor.isConnected ? anchor : options.fallbackFocus?.())?.focus({ preventScroll: true });
+        if (options.restoreFocus) options.restoreFocus();
+        else if (restore) (anchor.isConnected ? anchor : options.fallbackFocus?.())?.focus({ preventScroll: true });
       },
     };
     panel.querySelector(".destination-done").onclick = () => close();
@@ -214,22 +215,70 @@
     }
   }
 
-  function openChannelFromResults(anchor, { ids, defaultName, onCreated }) {
-    const { panel } = mount(anchor, `
-      <header><strong>Create channel</strong><button class="text-button destination-done" type="button">Cancel</button></header>
+  function openChannelFromResults(anchor, { ids, defaultName, getChannels, onAdded, onCreated }) {
+    const { panel, position } = mount(anchor, `
+      <header><strong>Add to channel</strong><button class="text-button destination-done" type="button">Cancel</button></header>
       <p class="muted">${ids.length} matching ${ids.length === 1 ? "item" : "items"} will be added in the current order.</p>
+      <section class="existing-channels">
+        <input class="form-input destination-search" type="search" placeholder="Find a channel" aria-label="Find a channel">
+        <div class="destination-options" role="group" aria-label="Existing channels"></div>
+      </section>
+      <strong class="destination-heading">New channel</strong>
       <form class="destination-form search-channel-form">
         <input class="form-input" type="text" aria-label="Channel name" placeholder="Channel name" maxlength="100" required>
         <button class="btn-play" type="submit">Create</button>
       </form>
-      <p class="destination-status" role="status"></p>`, { trigger: anchor, label: "Create channel from results" });
+      <p class="destination-status" role="status"></p>`, { trigger: anchor, className: "destination-picker results-channel", label: "Add results to a channel" });
+    const existing = panel.querySelector(".existing-channels");
+    const search = panel.querySelector(".destination-search");
+    const choices = panel.querySelector(".destination-options");
     const form = panel.querySelector("form");
-    const input = panel.querySelector("input");
+    const input = form.querySelector("input");
     const submit = form.querySelector('[type="submit"]');
     const status = panel.querySelector(".destination-status");
+    const available = getChannels().filter(channel => channel.visible);
+    let adding = false;
+
+    function renderChannels() {
+      const text = search.value.trim().toLocaleLowerCase();
+      const matches = available.filter(channel => channel.name.toLocaleLowerCase().includes(text));
+      choices.innerHTML = matches.map(channel => {
+        const count = ids.filter(id => channel.items?.includes(id)).length;
+        const complete = count === ids.length;
+        const note = complete ? "Already added" : count ? `${count} already added` : "";
+        return `<button type="button" data-channel="${esc(channel.id)}" ${complete || adding ? "disabled" : ""}><span>${esc(channel.name)}</span><small>${note}</small></button>`;
+      }).join("") || '<p class="muted destination-empty">No matching channels.</p>';
+      position();
+    }
+
+    existing.classList.toggle("hidden", !available.length);
+    search.oninput = renderChannels;
+    choices.onclick = async event => {
+      const button = event.target.closest("[data-channel]");
+      const channel = button && available.find(entry => entry.id === button.dataset.channel);
+      if (!channel || adding) return;
+      const added = ids.filter(id => !channel.items?.includes(id)).length;
+      adding = true;
+      renderChannels();
+      status.textContent = "";
+      try {
+        const result = await requestJSON(`/api/admin/channels/${encodeURIComponent(channel.id)}/items`, {
+          method: "PATCH", body: { item_ids: ids, mode: "add" },
+        });
+        channel.items = result.items;
+        if (panel.isConnected) close();
+        onAdded(channel, added);
+      } catch (error) {
+        adding = false;
+        status.textContent = error.message;
+        if (panel.isConnected) renderChannels();
+      }
+    };
+
     input.value = defaultName.slice(0, input.maxLength);
-    input.focus({ preventScroll: true });
-    input.select();
+    renderChannels();
+    (available.length ? search : input).focus({ preventScroll: true });
+    if (!available.length) input.select();
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const name = input.value.trim();

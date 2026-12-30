@@ -44,7 +44,7 @@
       if (!layer.hidden) {
         layer.hidden = true;
         player.inert = false;
-        document.getElementById("btn-playpause").focus();
+        document.getElementById("player-wrapper").focus({ preventScroll: true });
       }
       if (document.pictureInPictureElement === video) {
         document.exitPictureInPicture().catch(() => {});

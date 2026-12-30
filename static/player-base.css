@@ -6,6 +6,10 @@ body {
   cursor: none;
 }
 
+.player-wrapper:focus {
+  outline: none;
+}
+
 body.controls-visible {
   cursor: default;
 }

@@ -2,7 +2,6 @@
 import Shell from "../layouts/Shell.astro";
 import Icon from "../components/Icon.astro";
 import Appearance from "../components/Appearance.astro";
-import Credit from "../components/Credit.astro";
 import "../styles/player.css";
 import "../styles/title-actions.css";
 ---
@@ -93,7 +92,6 @@ import "../styles/title-actions.css";
       <input id="player-rename" class="form-input" /><button class="btn-info" id="player-rename-btn" type="button">Save filename</button>
       <div id="player-manage-status" role="status"></div>
     </section>
-    <footer><Credit /></footer>
   </aside>
   <aside class="episode-sidebar player-drawer" id="episode-sidebar" aria-labelledby="ep-show-name">
     <button class="ep-close icon-button" id="ep-close" type="button" aria-label="Close episodes"><Icon name="x-mark" /></button>

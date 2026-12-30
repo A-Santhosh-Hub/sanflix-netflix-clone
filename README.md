@@ -48,11 +48,11 @@ To index a folder already mounted on the server, open **Library menu → Manage 
 
 ## Playback and sharing
 
-- **Browse and resume.** Use search or filter by library, channel, and tag. Continue Watching, My List, and watch history are stored in your browser.
+- **Browse and resume.** Use search or filter by library, channel, and tag. Continue Watching, My List, and watch history are stored in your browser. Open **Library menu → Playback settings** to choose whether Sanflix remembers your place in a video always, for a number of days, weeks, or months, or never.
 - **Preview from the grid.** Hover over a video thumbnail on desktop to update the pinned featured area. With Featured hidden, the preview plays inside that thumbnail. Select a thumbnail to open Details. Use **Thumbnail size** in the header to choose a grid density.
-- **Create a channel from search.** Search or apply library, channel, or tag filters, then select **Create channel** beside the results. The channel saves the matching playable items in the current order, including only the episodes that matched.
+- **Fill a channel from search.** Search or apply library, channel, or tag filters, then select **Add to channel** beside the results. Pick an existing channel or name a new one. The channel saves the matching playable items in the current order, including only the episodes that matched.
 - **Organize as you watch.** Use **Save to** and **Tags** from the featured area, Details, or the player. Saving adds the title to My List and opens the channel picker. In **Tags**, check or uncheck as many tags as you like, or create one in the picker. Changes save as you go.
-- **Preview and shuffle.** Home features the newest addition first, then rotates every 30 seconds while its controls are idle. Use **Pause featured rotation** to hold a title. Previews play at up to 1080p, start about a quarter of the way into the video, and default to muted. The preview sound and rotation settings are saved in your browser. Toggle **Autoplay previews** in the library menu, or use **Shuffle** to pick a video from the current tab, channel, or search.
+- **Preview and shuffle.** Home features the newest addition first, then rotates every 30 seconds while its controls are idle. Use **Pause featured rotation** to hold a title. Previews play at up to 1080p, start about a quarter of the way into the video, and default to muted. The preview sound and rotation settings are saved in your browser. Toggle **Autoplay previews** in the library menu, or use **Shuffle** to pick a video from the current tab, channel, or search. Use your browser’s Back and Forward buttons, or `[` and `]`, to move through the videos you’ve shuffled.
 - **Browse without the featured panel.** Use **Hide featured preview** to give the grid more room, then **Show featured preview** to bring it back. Sanflix remembers your choice.
 - **Watch on demand.** Play compatible files directly, select an audio track, and use the player’s HLS control to prepare a stream for reuse. Series include season selection and next-episode playback. [Playback details](docs/PLAYBACK-SYNC.md)
 - **Upscale a video.** For eligible lower-resolution videos, choose **Upscale to 1080p** in Details or the player. FFmpeg prepares a separate stream on your server while you browse or watch. Once it’s ready, select **Play upscaled 1080p** in Details or switch quality in the player at your current position. Prepared streams are reused for the same video and audio track.
@@ -61,7 +61,25 @@ To index a folder already mounted on the server, open **Library menu → Manage 
 - **Use Hub.** Play media from your device or send it directly to other Hub users over WebRTC.
 - **Watch YouTube.** Search videos, channels, and playlists, save videos to revisit, and choose a streaming quality.
 
-Press `/` to search the library. In the player, use Space to play or pause, the arrow keys to seek or change volume, and `F` for fullscreen. Press `[` or `]` for the previous or next video in the current results, or `R` for another random video during shuffle playback. Double-tap either side of the player on a touch screen to skip ten seconds.
+Press `/` to search the library. Double-tap either side of the player on a touch screen to skip ten seconds. Hover over any player control to see its shortcut.
+
+| Keyboard shortcut | Player action |
+| --- | --- |
+| Space or K | Play / pause |
+| Left / Right | Skip back / forward ten seconds |
+| Up / Down | Volume |
+| M | Mute |
+| F | Full screen |
+| C | Save to lists and channels |
+| T | Tags |
+| I | Video info |
+| [ / ] | Previous / next video in the current results or shuffle history |
+| R | Another random video during shuffle playback |
+| E / N / O | Episodes / next episode / show or hide episode numbers |
+| S | Playback speed |
+| P | Picture-in-picture |
+| H / U | Prepared playback / upscale to 1080p |
+| Esc | Close the open panel, or go back to the library |
 
 ## Photos
 
@@ -118,7 +136,7 @@ When changing Astro pages or styles, run `bun run build:prebuilt` and commit the
 
 ## Credits
 
-Sanflix was originally created by [Santhosh A](https://github.com/A-Santhosh-Hub) and [SanStudio](https://sanstudio-hub.github.io/in/). The current browsing and title details took inspiration from [Nextflix](https://github.com/ayushiee/nextflix).
+The browsing and title details took inspiration from [Nextflix](https://github.com/ayushiee/nextflix).
 
 <details>
 <summary>Artwork source</summary>

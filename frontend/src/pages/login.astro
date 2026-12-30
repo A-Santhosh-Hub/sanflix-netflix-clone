@@ -3,7 +3,6 @@ import Shell from "../layouts/Shell.astro";
 import Brand from "../components/Brand.astro";
 import Icon from "../components/Icon.astro";
 import Appearance from "../components/Appearance.astro";
-import Credit from "../components/Credit.astro";
 ---
 <Shell title="Sign in" bodyClass="auth-page">
   <main class="auth-layout">
@@ -20,7 +19,7 @@ import Credit from "../components/Credit.astro";
           <button type="submit" class="btn-play">Sign in <Icon name="arrow-right" /></button>
         </form>
       </div>
-      <div class="auth-footer"><Credit /><a href="/interface/classic">Classic interface</a></div>
+      <div class="auth-footer"><a href="/interface/classic">Classic interface</a></div>
     </section>
   </main>
 </Shell>

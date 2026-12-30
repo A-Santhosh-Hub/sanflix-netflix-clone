@@ -1169,3 +1169,6 @@
   .site-header-inner { padding-inline: 0.65rem; }
   .header-actions { gap: 0.23rem; }
 }
+
+.resume-limit > div { display: flex; gap: 0.5rem; }
+.resume-limit > div > * { flex: 1; }

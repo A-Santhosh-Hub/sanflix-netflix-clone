@@ -66,7 +66,7 @@ const fixtures = [
   },
 ];
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-async function setup(t, { items = fixtures, tags = [], stored = {}, fail = false, modern = false } = {}) {
+async function setup(t, { items = fixtures, tags = [], channels = [], stored = {}, fail = false, modern = false } = {}) {
   const errors = [];
   const console = new VirtualConsole();
   console.on("jsdomError", (error) => errors.push(error));
@@ -92,7 +92,7 @@ async function setup(t, { items = fixtures, tags = [], stored = {}, fail = false
   w.fetch = async (url) => ({
     ok: !shouldFail,
     status: shouldFail ? 503 : 200,
-    json: async () => (shouldFail ? { error: "Offline" } : url === "/api/media" ? items : url === "/api/tags" ? tags : []),
+    json: async () => (shouldFail ? { error: "Offline" } : url === "/api/media" ? items : url === "/api/tags" ? tags : url === "/api/channels" ? channels : []),
   });
   for (const [key, value] of Object.entries(stored))
     w.localStorage.setItem(key, JSON.stringify(value));
@@ -165,13 +165,60 @@ test("creating a channel snapshots the filtered episodes in results order", asyn
   input("Coast");
   assert.equal(visible("create-search-channel"), true);
   click("#create-search-channel");
-  const dialog = d.querySelector('[aria-label="Create channel from results"]');
-  dialog.querySelector("input").value = "Coast Night";
+  const dialog = d.querySelector('[aria-label="Add results to a channel"]');
+  dialog.querySelector('[aria-label="Channel name"]').value = "Coast Night";
   dialog.querySelector("form").dispatchEvent(new w.Event("submit", { cancelable: true }));
   await flush();
   assert.deepEqual(body, { name: "Coast Night", visible: true, item_ids: ["first", "ep1"] });
   assert.equal(d.getElementById("search-input").value, "Coast");
   assert.ok([...d.querySelectorAll("#channel-filter option")].some(option => option.textContent === "Coast Night"));
+});
+
+test("results can be added to an existing channel", async (t) => {
+  const items = ["one", "two", "other"].map(id =>
+    ({ id, title: id === "other" ? "Mountain" : `Coast ${id}`, file: `${id}.mp4`, category: "movie" }));
+  const channels = [
+    { id: "trips", name: "Trips", visible: true, items: ["other", "one"] },
+    { id: "full", name: "Full", visible: true, items: ["one", "two"] },
+  ];
+  const { w, d, input, click } = await setup(t, { items, modern: true, channels });
+  const fetch = w.fetch;
+  let request;
+  w.fetch = async (url, options) => {
+    if (options?.method !== "PATCH") return fetch(url, options);
+    request = { url, body: JSON.parse(options.body) };
+    return { ok: true, json: async () => ({ success: true, items: ["other", "one", "two"] }) };
+  };
+  input("Coast");
+  click("#create-search-channel");
+  assert.equal(d.querySelector('[data-channel="full"]').disabled, true);
+  click('[data-channel="trips"]');
+  await flush();
+  assert.deepEqual(request, { url: "/api/admin/channels/trips/items", body: { item_ids: ["one", "two"], mode: "add" } });
+  assert.equal(d.querySelector(".title-action-popover"), null);
+  assert.equal(d.getElementById("toast").textContent, "Added 1 item to Trips");
+});
+
+test("the resume setting hides old positions without deleting them", async (t) => {
+  const day = 24 * 60 * 60 * 1000;
+  const at = age => ({ time: 50, duration: 100, percent: 50, timestamp: Date.now() - age * day });
+  const items = ["recent", "old"].map(id => ({ id, title: id, file: `${id}.mp4`, category: "movie" }));
+  const { w, d } = await setup(t, { items, modern: true, stored: { sanflix_progress: { recent: at(1), old: at(30) } } });
+  const shown = () => [...d.querySelectorAll("#continue-watching .media-card")].map(card => card.dataset.id);
+  const choose = (id, value) => {
+    d.getElementById(id).value = value;
+    d.getElementById(id).dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  assert.deepEqual(shown(), ["recent", "old"]);
+  choose("resume-mode", "limited");
+  choose("resume-amount", "2");
+  assert.deepEqual(shown(), ["recent", "old"]);
+  choose("resume-unit", "days");
+  assert.deepEqual(shown(), ["recent"]);
+  choose("resume-mode", "never");
+  assert.deepEqual(shown(), []);
+  choose("resume-mode", "always");
+  assert.deepEqual(shown(), ["recent", "old"]);
 });
 
 test("the Details tag picker keeps both choices and focus after independent saves", async (t) => {
